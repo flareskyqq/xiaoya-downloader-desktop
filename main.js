@@ -20,6 +20,17 @@ const DEFAULT_SETTINGS = {
 
 let settings = loadJson(path.join(app.getPath('userData'), 'settings.json'), DEFAULT_SETTINGS);
 let queue = loadJson(path.join(app.getPath('userData'), 'queue.json'), []);
+queue.forEach(x => {
+  if (x.status === 'downloading') {
+    x.status = 'queued';
+    const metaPath = localPath(x) + '.tmp.parts.json';
+    if (fs.existsSync(metaPath)) {
+      try {
+        x.done = completedBytesFromMeta(JSON.parse(fs.readFileSync(metaPath, 'utf8')), x.size);
+      } catch (_) {}
+    }
+  }
+});
 let running = false;
 let activeItem = null;
 let activeControllers = [];
@@ -34,6 +45,8 @@ let mainWindow = null;
 let tray = null;
 let forceQuit = false;
 const CHUNK_SIZE = 8 * 1024 * 1024;
+let engineGen = 0;
+let pumping = false;
 
 function loadJson(file, fallback) {
   try {
@@ -134,6 +147,7 @@ function updateSpeed() {
 }
 function startEngine() {
   if (running) return;
+  engineGen++;
   running = true;
   speedHistory = [];
   lastSpeedTime = Date.now();
@@ -142,6 +156,7 @@ function startEngine() {
   pump();
 }
 function stopEngine() {
+  engineGen++;
   running = false;
   speed = 0;
   speedHistory = [];
@@ -158,7 +173,6 @@ function stopEngine() {
       } catch (_) {}
     }
   }
-  activeItem = null;
   saveQueue();
   broadcast();
 }
@@ -250,6 +264,7 @@ async function fetchChunk(urlRef, start, end, controller, depth = 0) {
 }
 
 async function downloadItem(item) {
+  const gen = engineGen;
   activeItem = item;
   item.status = 'downloading';
   item.error = '';
@@ -299,7 +314,7 @@ async function downloadItem(item) {
 
     const worker = async (idx) => {
       const controller = activeControllers[idx];
-      while (running && !aborted) {
+      while (running && !aborted && gen === engineGen) {
         const ci = cursor++;
         if (ci >= totalChunks) break;
         if (meta.done[ci]) continue;
@@ -334,7 +349,7 @@ async function downloadItem(item) {
       clearInterval(tick);
     }
 
-    if (aborted || !running) {
+    if (aborted || !running || gen !== engineGen) {
       item.status = 'queued';
       item.done = completedBytesFromMeta(meta, size);
       return;
@@ -346,6 +361,7 @@ async function downloadItem(item) {
     await fsp.rm(metaPath, { force: true });
     item.status = 'done';
   } catch (err) {
+    if (gen !== engineGen) return;
     item.status = 'queued';
     try {
       const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
@@ -354,18 +370,25 @@ async function downloadItem(item) {
     item.error = String(err.message || err).slice(0, 200);
   } finally {
     activeControllers = [];
-    activeItem = null;
+    if (activeItem === item) activeItem = null;
     saveQueue();
     broadcast();
+    if (running) setTimeout(pump, 100);
   }
 }
 
 async function pump() {
-  if (!running || activeItem) return;
-  const item = queue.find(x => x.status === 'queued');
-  if (!item) { speed = 0; broadcast(); return; }
-  await downloadItem(item);
-  if (running) setTimeout(pump, 300);
+  if (!running || activeItem || pumping) return;
+  pumping = true;
+  try {
+    while (running && !activeItem) {
+      const item = queue.find(x => x.status === 'queued');
+      if (!item) { speed = 0; broadcast(); break; }
+      await downloadItem(item);
+    }
+  } finally {
+    pumping = false;
+  }
 }
 
 function createWindow() {
