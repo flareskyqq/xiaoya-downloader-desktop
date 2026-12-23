@@ -30,8 +30,6 @@ main{flex:1;min-height:0;padding:var(--main-pt) var(--pad-x) 24px;overflow:auto}
 /* ---------- 顶栏 ---------- */
 .topbar{flex:none;display:flex;align-items:center;gap:10px;height:var(--topbar-h);padding:0 var(--pad-x);background:rgba(255,255,255,.86);backdrop-filter:blur(14px);border-bottom:1px solid #e9edf6;position:relative;z-index:3}
 .brand{display:flex;align-items:center;gap:10px;margin-right:6px}
-.logo-mark{flex:none;display:grid;place-items:center;width:38px;height:38px;border-radius:12px;background:linear-gradient(135deg,#6366f1,#4f46e5);color:#fff;box-shadow:0 10px 20px -8px rgba(79,70,229,.65),inset 0 1px 0 rgba(255,255,255,.25)}
-.logo-mark svg{width:20px;height:20px}
 .brand-text{display:flex;flex-direction:column;gap:2px;line-height:1.1}
 .logo{font-size:19px;font-weight:700;letter-spacing:.01em;white-space:nowrap;color:#0f172a}
 .brand-sub{font-size:8.5px;font-weight:600;letter-spacing:.2em;color:#94a3b8;white-space:nowrap}
