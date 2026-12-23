@@ -504,6 +504,9 @@ async function downloadItem(item) {
     const info = await getFile(item.key);
     const size = info.size || 0;
     item.size = size;
+    if (!info.raw_url || /abnormal\.png/i.test(info.raw_url)) {
+      throw new Error('小雅返回异常直链（abnormal.png）：阿里云盘转存/取链失败（可能分享失效、转存额度受限或触发限流），稍后自动重试');
+    }
     const urlRef = { value: info.raw_url };
     logLine(`已获取直链: ${item.key}，大小 ${fmtBytes(size)}`);
     const workers = clampThreads(settings.threads);
