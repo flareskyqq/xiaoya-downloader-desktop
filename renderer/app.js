@@ -104,6 +104,7 @@ function fillSettings() {
   $('setUser').value = s.username;
   $('setPass').value = s.password;
   $('setContainer').value = s.container;
+  $('setCloseAction').value = s.closeAction || 'tray';
 }
 
 document.querySelectorAll('.tab').forEach(btn => {
@@ -147,6 +148,7 @@ $('btnSaveSettings').onclick = async () => {
     username: $('setUser').value.trim(),
     password: $('setPass').value.trim(),
     container: $('setContainer').value.trim(),
+    closeAction: $('setCloseAction').value,
   });
   alert('设置已保存');
 };

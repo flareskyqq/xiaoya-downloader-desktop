@@ -16,13 +16,14 @@
     "appId": "com.xiaoya.downloader.desktop",
     "productName": "小雅下载器",
     "win": {
-      "target": ["nsis", "portable"]
+      "target": ["nsis", "portable"],
+      "icon": "assets/icon.ico"
     },
     "nsis": {
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true
     },
-    "files": ["main.js", "preload.js", "renderer/**/*", "package.json"]
+    "files": ["main.js", "preload.js", "renderer/**/*", "assets/**/*", "package.json"]
   }
 }

@@ -70,8 +70,14 @@
         <label>小雅 Docker 容器名
           <input type="text" id="setContainer">
         </label>
+        <label>点击关闭按钮时
+          <select id="setCloseAction" style="width:100%;padding:7px 9px;border:1px solid #ccc;border-radius:4px;font-size:14px">
+            <option value="tray">最小化到系统托盘（下载继续，托盘图标可显示/退出）</option>
+            <option value="exit">直接退出程序（下次启动可从已下进度续传）</option>
+          </select>
+        </label>
         <button id="btnSaveSettings" class="primary">保存设置</button>
-        <p class="hint">保存后如下载器正在运行会自动重启；当前正在下载的文件会从头开始。</p>
+        <p class="hint">仅当修改线程数或下载目录时才会重启下载引擎；支持断点续传，重启不会丢失已下载的分片。</p>
       </div>
     </section>
   </main>

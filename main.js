@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, Tray, Menu } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const fsp = require('fs/promises');
@@ -10,6 +10,7 @@ const DOCKER_ENV = { ...process.env, DOCKER_API_VERSION: '1.45' };
 
 const DEFAULT_SETTINGS = {
   threads: 4,
+  closeAction: 'tray',
   downloadDir: path.join(app.getPath('documents'), 'XiaoyaDownloads').replace(/\\/g, '/'),
   baseUrl: 'http://127.0.0.1:5678/',
   username: 'dav',
@@ -30,6 +31,9 @@ let speed = 0;
 let lastSpeedTime = Date.now();
 let lastSpeedDone = 0;
 let mainWindow = null;
+let tray = null;
+let forceQuit = false;
+const CHUNK_SIZE = 8 * 1024 * 1024;
 
 function loadJson(file, fallback) {
   try {
@@ -145,9 +149,14 @@ function stopEngine() {
   activeControllers = [];
   if (activeItem && activeItem.status === 'downloading') {
     activeItem.status = 'queued';
-    activeItem.done = 0;
     const local = localPath(activeItem);
-    fsp.rm(local + '.tmp', { force: true }).catch(() => {});
+    const metaPath = local + '.tmp.parts.json';
+    if (fs.existsSync(metaPath)) {
+      try {
+        const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
+        activeItem.done = completedBytesFromMeta(meta, activeItem.size);
+      } catch (_) {}
+    }
   }
   activeItem = null;
   saveQueue();
@@ -206,20 +215,35 @@ function cancelItem(key) {
     activeControllers = [];
   }
   fsp.rm(localPath(queue[idx]) + '.tmp', { force: true }).catch(() => {});
+  fsp.rm(localPath(queue[idx]) + '.tmp.parts.json', { force: true }).catch(() => {});
   queue.splice(idx, 1);
   saveQueue();
   broadcast();
   if (running) pump();
 }
 
-async function fetchChunk(url, start, end, controller) {
-  const r = await fetch(url, {
+function chunkRange(idx, size) {
+  const start = idx * CHUNK_SIZE;
+  return [start, Math.min(size - 1, start + CHUNK_SIZE - 1)];
+}
+function completedBytesFromMeta(meta, size) {
+  if (!meta || !Array.isArray(meta.done) || !size) return 0;
+  let total = 0;
+  const count = Math.ceil(size / CHUNK_SIZE);
+  for (let i = 0; i < Math.min(count, meta.done.length); i++) {
+    if (meta.done[i]) total += chunkRange(i, size)[1] - chunkRange(i, size)[0] + 1;
+  }
+  return total;
+}
+async function fetchChunk(urlRef, start, end, controller, depth = 0) {
+  const r = await fetch(urlRef.value, {
     headers: { Range: `bytes=${start}-${end}`, 'User-Agent': 'Mozilla/5.0' },
     signal: controller.signal,
   });
-  if (r.status === 403) {
+  if (r.status === 403 && depth < 2) {
     const fresh = await getFile((activeItem.path ? activeItem.path + '/' : '') + activeItem.name);
-    return fetchChunk(fresh.raw_url, start, end, controller);
+    urlRef.value = fresh.raw_url;
+    return fetchChunk(urlRef, start, end, controller, depth + 1);
   }
   if (!r.ok) throw new Error('HTTP ' + r.status);
   return r;
@@ -228,48 +252,59 @@ async function fetchChunk(url, start, end, controller) {
 async function downloadItem(item) {
   activeItem = item;
   item.status = 'downloading';
-  item.done = 0;
   item.error = '';
   broadcast();
   const local = localPath(item);
   const tmp = local + '.tmp';
+  const metaPath = tmp + '.parts.json';
+  let aborted = false;
   try {
     await fsp.mkdir(path.dirname(local), { recursive: true });
     const info = await getFile(item.key);
     const size = info.size || 0;
     item.size = size;
-    const url = info.raw_url;
+    const urlRef = { value: info.raw_url };
     const workers = clampThreads(settings.threads);
-    const useRanges = size > 4 * 1024 * 1024 && workers > 1;
-    await fsp.rm(tmp, { force: true });
-    const handle = await fsp.open(tmp, 'w');
-    await handle.close();
-    if (useRanges) await fsp.truncate(tmp, size);
+    const totalChunks = Math.max(1, Math.ceil(size / CHUNK_SIZE));
 
-    const ranges = [];
-    if (useRanges) {
-      const part = Math.ceil(size / workers);
-      for (let i = 0; i < workers; i++) {
-        const s = i * part;
-        const e = Math.min(size - 1, s + part - 1);
-        if (s <= e) ranges.push([s, e]);
-      }
-    } else {
-      ranges.push([0, size - 1]);
+    let meta = null;
+    try {
+      const parsed = JSON.parse(await fsp.readFile(metaPath, 'utf8'));
+      if (parsed.size === size && Array.isArray(parsed.done) && parsed.done.length === totalChunks) meta = parsed;
+    } catch (_) {}
+    if (!meta) meta = { size, done: new Array(totalChunks).fill(false) };
+
+    let tmpValid = false;
+    try {
+      tmpValid = (await fsp.stat(tmp)).size === size;
+    } catch (_) {}
+    if (!tmpValid) {
+      const handle = await fsp.open(tmp, 'w');
+      await handle.close();
+      await fsp.truncate(tmp, size);
+      meta.done.fill(false);
     }
+    item.done = completedBytesFromMeta(meta, size);
+    saveJson(metaPath, meta);
 
-    activeControllers = ranges.map(() => new AbortController());
-    const perChunk = new Array(ranges.length).fill(0);
+    activeControllers = new Array(workers).fill(null).map(() => new AbortController());
+    let cursor = 0;
+    const inFlight = new Array(totalChunks).fill(0);
     const tick = setInterval(() => {
-      item.done = perChunk.reduce((a, b) => a + b, 0);
+      item.done = completedBytesFromMeta(meta, size) + inFlight.reduce((a, b) => a + b, 0);
+      saveQueue();
       updateSpeed();
       broadcast();
-    }, 250);
+    }, 1000);
 
-    try {
-      await Promise.all(ranges.map(async ([s, e], idx) => {
-        const controller = activeControllers[idx];
-        const r = await fetchChunk(url, s, e, controller);
+    const worker = async (idx) => {
+      const controller = activeControllers[idx];
+      while (running && !aborted) {
+        const ci = cursor++;
+        if (ci >= totalChunks) break;
+        if (meta.done[ci]) continue;
+        const [s, e] = chunkRange(ci, size);
+        const r = await fetchChunk(urlRef, s, e, controller);
         const fh = await fsp.open(tmp, 'r+');
         try {
           let offset = s;
@@ -280,25 +315,42 @@ async function downloadItem(item) {
               if (done) break;
               await fh.write(value, 0, value.length, offset);
               offset += value.length;
-              perChunk[idx] = offset - s;
+              inFlight[ci] = offset - s;
             }
           }
         } finally {
           await fh.close();
         }
-      }));
+        if (offset - s !== e - s + 1) throw new Error(`分片 ${ci} 不完整`);
+        inFlight[ci] = 0;
+        meta.done[ci] = true;
+        saveJson(metaPath, meta);
+      }
+    };
+
+    try {
+      await Promise.all(activeControllers.map((_, i) => worker(i)));
     } finally {
       clearInterval(tick);
     }
 
-    item.done = perChunk.reduce((a, b) => a + b, 0);
+    if (aborted || !running) {
+      item.status = 'queued';
+      item.done = completedBytesFromMeta(meta, size);
+      return;
+    }
+    if (!meta.done.every(Boolean)) throw new Error('部分分片未完成');
+    item.done = completedBytesFromMeta(meta, size);
     if (size > 0 && item.done !== size) throw new Error(`大小不符: ${item.done} != ${size}`);
     await fsp.rename(tmp, local);
+    await fsp.rm(metaPath, { force: true });
     item.status = 'done';
   } catch (err) {
-    await fsp.rm(tmp, { force: true }).catch(() => {});
     item.status = 'queued';
-    item.done = 0;
+    try {
+      const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
+      item.done = completedBytesFromMeta(meta, item.size);
+    } catch (_) { item.done = 0; }
     item.error = String(err.message || err).slice(0, 200);
   } finally {
     activeControllers = [];
@@ -317,15 +369,40 @@ async function pump() {
 }
 
 function createWindow() {
+  const iconPath = path.join(__dirname, 'assets', 'icon.png');
   mainWindow = new BrowserWindow({
     width: 1160, height: 800, minWidth: 900, minHeight: 600,
-    title: '小雅下载器', backgroundColor: '#fafafa',
+    title: '小雅下载器', backgroundColor: '#fafafa', icon: iconPath,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true },
   });
   mainWindow.webContents.on('console-message', (_, level, message) => console.log('[renderer]', level, message));
   mainWindow.webContents.on('did-fail-load', (_, code, desc) => console.error('[load]', code, desc));
   mainWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+  mainWindow.on('close', (e) => {
+    if (!forceQuit && settings.closeAction === 'tray') {
+      e.preventDefault();
+      mainWindow.hide();
+    }
+  });
   mainWindow.on('closed', () => { mainWindow = null; });
+}
+
+function createTray() {
+  const iconPath = path.join(__dirname, 'assets', 'icon.png');
+  tray = new Tray(iconPath);
+  tray.setToolTip('小雅下载器');
+  tray.setContextMenu(Menu.buildFromTemplate([
+    {
+      label: '显示主窗口',
+      click: () => { if (mainWindow) { mainWindow.show(); mainWindow.focus(); } },
+    },
+    { type: 'separator' },
+    {
+      label: '退出',
+      click: () => { forceQuit = true; app.quit(); },
+    },
+  ]));
+  tray.on('double-click', () => { if (mainWindow) { mainWindow.show(); mainWindow.focus(); } });
 }
 
 if (!app.requestSingleInstanceLock()) {
@@ -333,12 +410,14 @@ if (!app.requestSingleInstanceLock()) {
 } else {
 app.on('second-instance', () => {
   if (mainWindow) {
+    if (!mainWindow.isVisible()) mainWindow.show();
     if (mainWindow.isMinimized()) mainWindow.restore();
     mainWindow.focus();
   }
 });
 app.whenReady().then(() => {
   createWindow();
+  createTray();
   refreshContainer();
   startEngine();
   setInterval(refreshContainer, 5000);
@@ -367,10 +446,15 @@ app.whenReady().then(() => {
     saveQueue(); broadcast(); return getState();
   });
   ipcMain.handle('save-settings', (_, next) => {
+    const oldThreads = settings.threads;
+    const oldDir = settings.downloadDir;
     settings = { ...settings, ...next };
     settings.threads = clampThreads(settings.threads);
     saveSettings();
-    if (running) { stopEngine(); startEngine(); }
+    if (running && (settings.threads !== oldThreads || settings.downloadDir !== oldDir)) {
+      stopEngine();
+      startEngine();
+    }
     refreshContainer();
     return getState();
   });
@@ -382,6 +466,10 @@ app.whenReady().then(() => {
   ipcMain.handle('open-external', (_, url) => shell.openExternal(url));
 });
 
-app.on('before-quit', () => stopEngine());
-app.on('window-all-closed', () => { stopEngine(); app.quit(); });
+app.on('before-quit', () => { forceQuit = true; stopEngine(); });
+app.on('window-all-closed', () => {
+  stopEngine();
+  if (!forceQuit && settings.closeAction === 'tray') return;
+  app.quit();
+});
 }
