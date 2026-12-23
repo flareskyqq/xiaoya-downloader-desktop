@@ -379,10 +379,12 @@ $('btnSaveSettings').onclick = async () => {
 };
 
 async function doRefreshToken(kind) {
-  const btn = kind === 'mytoken' ? $('btnAuthMytoken') : $('btnAuthOpentoken');
+  const btnMap = { mytoken: 'btnAuthMytoken', opentoken: 'btnAuthOpentoken', quark: 'btnAuthQuark' };
+  const btn = $(btnMap[kind] || 'btnAuthMytoken');
   const label = btn.querySelector('span');
   const old = label.textContent;
-  const name = kind === 'mytoken' ? 'Refresh Token（mytoken.txt）' : 'Open Token（myopentoken.txt）';
+  const names = { mytoken: 'Refresh Token（mytoken.txt）', opentoken: 'Open Token（myopentoken.txt）', quark: '夸克 Cookie（quark_cookie.txt）' };
+  const name = names[kind] || kind;
   if (!confirm(`将用扫码账号的新 token 覆盖当前 ${name} 并重启小雅。\n当前下载会暂停约 1 分钟，确定继续吗？`)) return;
   btn.disabled = true;
   label.textContent = '处理中…';
@@ -398,6 +400,7 @@ async function doRefreshToken(kind) {
 }
 $('btnAuthMytoken').onclick = () => doRefreshToken('mytoken');
 $('btnAuthOpentoken').onclick = () => doRefreshToken('opentoken');
+$('btnAuthQuark').onclick = () => doRefreshToken('quark');
 
 window.api.onState(renderState);
 (async () => {

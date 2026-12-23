@@ -145,11 +145,14 @@ async function refreshAliyunToken(kind) {
   };
   try {
     configDir = await getConfigDir();
-    logLine(`开始扫码授权: ${kind === 'mytoken' ? 'Refresh Token（mytoken.txt）' : 'Open Token（myopentoken.txt）'}，配置目录: ${configDir}`);
+    const kindName = kind === 'mytoken' ? 'Refresh Token（mytoken.txt）' : kind === 'opentoken' ? 'Open Token（myopentoken.txt）' : '夸克 Cookie（quark_cookie.txt）';
+    logLine(`开始扫码授权: ${kindName}，配置目录: ${configDir}`);
     await docker(['rm', '-f', 'xiaoya-auth']).catch(() => {});
     const script = kind === 'mytoken'
       ? ['/aliyuntoken/aliyuntoken.py', '--qrcode_mode=web', '--api_url=base']
-      : ['/aliyunopentoken/aliyunopentoken.py', '--qrcode_mode=web', '--api_url=auth.xiaoya.pro'];
+      : kind === 'opentoken'
+        ? ['/aliyunopentoken/aliyunopentoken.py', '--qrcode_mode=web', '--api_url=auth.xiaoya.pro']
+        : ['/quark_cookie/quark_cookie.py', '--qrcode_mode=web'];
     spawn('docker', ['run', '--rm', '--name', 'xiaoya-auth', '-p', '34256:34256',
       '-v', `${configDir}:/data`, '-e', 'LANG=C.UTF-8', 'ddsderek/xiaoya-glue:python', ...script],
       { env: DOCKER_ENV, stdio: 'ignore' });
@@ -194,9 +197,12 @@ async function refreshAliyunToken(kind) {
       const line = out.split(/\r?\n/).filter(l => l.includes('folder id')).pop() || '完成';
       logLine('转存目录已更新: ' + line);
       setAuthStatus('success', '已更新 Refresh Token 和转存目录，正在重启小雅（约 45 秒）…');
-    } else {
+    } else if (kind === 'opentoken') {
       logLine('Open Token 已更新（myopentoken.txt）');
       setAuthStatus('success', 'Open Token 已更新，正在重启小雅（约 45 秒）…');
+    } else {
+      logLine('夸克 Cookie 已更新（quark_cookie.txt）');
+      setAuthStatus('success', '夸克 Cookie 已更新，正在重启小雅（约 45 秒）…');
     }
     logLine('正在重启小雅容器以加载新 token…');
     stopEngine();

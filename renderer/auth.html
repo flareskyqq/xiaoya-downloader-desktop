@@ -24,10 +24,14 @@
   <p class="hint">请使用阿里云盘 App 扫码并确认；成功后会自动写入配置、重启小雅，本窗口自动关闭。</p>
   <script>
     const kind = new URLSearchParams(location.search).get('kind') || 'mytoken';
-    document.getElementById('title').textContent = kind === 'mytoken' ? '刷新 Refresh Token（mytoken）' : '刷新 Open Token（myopentoken）';
-    document.getElementById('desc').textContent = kind === 'mytoken'
-      ? '扫码成功后会自动更新 mytoken.txt，并重建「小雅转存文件夹」目录 ID，然后重启小雅。'
-      : '扫码成功后会自动更新 myopentoken.txt，然后重启小雅。';
+    const titles = { mytoken: '刷新 Refresh Token（mytoken）', opentoken: '刷新 Open Token（myopentoken）', quark: '刷新夸克 Cookie（quark_cookie）' };
+    const descs = {
+      mytoken: '扫码成功后会自动更新 mytoken.txt，并重建「小雅转存文件夹」目录 ID，然后重启小雅。',
+      opentoken: '扫码成功后会自动更新 myopentoken.txt，然后重启小雅。',
+      quark: '请用夸克网盘 App 扫码并确认；成功后会自动更新 quark_cookie.txt，然后重启小雅。',
+    };
+    document.getElementById('title').textContent = titles[kind] || titles.mytoken;
+    document.getElementById('desc').textContent = descs[kind] || descs.mytoken;
     if (window.authApi) {
       window.authApi.onStatus((s) => {
         const el = document.getElementById('status');
