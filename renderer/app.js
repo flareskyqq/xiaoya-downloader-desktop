@@ -26,6 +26,24 @@ function $(id) { return document.getElementById(id); }
 
 function renderState(s) {
   state = s;
+  const th = s.tokenHealth || {};
+  const tokenLabels = { mytoken: '阿里云盘 Refresh Token（mytoken.txt）', opentoken: '阿里云盘 Open Token（myopentoken.txt）', quark: '夸克 Cookie（quark_cookie.txt）' };
+  const badTokens = [];
+  for (const k of ['mytoken', 'opentoken', 'quark']) {
+    const st = th[k];
+    if (st === 'expired' || st === 'invalid' || st === 'missing') {
+      badTokens.push(tokenLabels[k] + (st === 'missing' ? ' 缺失' : st === 'expired' ? ' 已过期' : ' 已失效'));
+    }
+  }
+  const alertEl = $('tokenAlert');
+  if (alertEl) {
+    if (badTokens.length) {
+      $('tokenAlertText').textContent = '需要刷新授权：' + badTokens.join('；');
+      alertEl.style.display = 'flex';
+    } else {
+      alertEl.style.display = 'none';
+    }
+  }
   const cOk = s.containerStatus === 'running';
   $('containerBadge').textContent = '小雅：' + (cOk ? '运行中' : s.containerStatus === 'missing' ? '未找到容器' : '已停止');
   $('containerBadge').className = 'badge ' + (cOk ? 'ok' : 'off');
@@ -413,6 +431,13 @@ async function doRefreshToken(kind) {
 $('btnAuthMytoken').onclick = () => doRefreshToken('mytoken');
 $('btnAuthOpentoken').onclick = () => doRefreshToken('opentoken');
 $('btnAuthQuark').onclick = () => doRefreshToken('quark');
+$('btnTokenAlertGo').onclick = () => {
+  activateTab('settings');
+  setTimeout(() => {
+    const el = document.querySelector('.auth-section');
+    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }, 60);
+};
 
 window.api.onState(renderState);
 (async () => {

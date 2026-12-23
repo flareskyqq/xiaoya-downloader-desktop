@@ -106,8 +106,9 @@ function broadcast() {
   }
 }
 function getState() {
-  return { settings, queue, running, containerStatus, sign, speed, activeKey: activeItem ? activeItem.key : '' };
+  return { settings, queue, running, containerStatus, sign, speed, activeKey: activeItem ? activeItem.key : '', tokenHealth };
 }
+let tokenHealth = { mytoken: 'unknown', opentoken: 'unknown', quark: 'unknown', checkedAt: 0 };
 function clampThreads(n) {
   return Math.max(1, Math.min(8, parseInt(n, 10) || 4));
 }
@@ -225,6 +226,7 @@ async function refreshAliyunToken(kind) {
       await sleep(45000);
       try { await refreshContainer(); } catch (_) {}
       if (!running) startEngine();
+      try { await checkTokenHealth(); } catch (_) {}
       logLine('小雅已完成加载，下载引擎已恢复');
     })();
     return { ok: true, message: summary, files };
@@ -250,6 +252,59 @@ async function refreshContainer() {
     sign = '';
   }
   broadcast();
+}
+async function checkTokenHealth() {
+  const h = { mytoken: 'ok', opentoken: 'ok', quark: 'ok', checkedAt: Date.now() };
+  let dir = '';
+  try { dir = await getConfigDir(); } catch (_) { dir = settings.configDir || ''; }
+  if (!dir || !fs.existsSync(dir)) {
+    tokenHealth = { mytoken: 'unknown', opentoken: 'unknown', quark: 'unknown', checkedAt: Date.now() };
+    broadcast();
+    return tokenHealth;
+  }
+  const read = (name) => { try { return fs.readFileSync(path.join(dir, name), 'utf8').trim(); } catch (_) { return ''; } };
+  // mytoken.txt：不透明 refresh token，只能看文件是否存在 + 小雅日志
+  if (!read('mytoken.txt')) h.mytoken = 'missing';
+  // myopentoken.txt：JWT，直接解析 exp 判断是否过期
+  const openTok = read('myopentoken.txt');
+  if (!openTok) h.opentoken = 'missing';
+  else {
+    try {
+      const parts = openTok.split('.');
+      if (parts.length === 3) {
+        const payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
+        if (payload.exp && payload.exp * 1000 < Date.now()) h.opentoken = 'expired';
+      } else h.opentoken = 'invalid';
+    } catch (_) { h.opentoken = 'invalid'; }
+  }
+  if (!read('quark_cookie.txt')) h.quark = 'missing';
+  // 结合小雅本次启动后的日志判断（夸克 Cookie 失效、阿里云盘 refresh token 失效/账号不匹配等）
+  try {
+    const info = await docker(['inspect', settings.container, '--format', '{{.State.Status}}|{{.State.StartedAt}}'], 10000);
+    const [status, startedAt] = info.split('|');
+    if (status === 'running' && startedAt) {
+      let out = '';
+      try {
+        const r = await execFileAsync('docker', ['logs', '--since', startedAt, settings.container], { env: DOCKER_ENV, timeout: 15000, maxBuffer: 32 * 1024 * 1024 });
+        out = (r.stdout || '') + (r.stderr || '');
+      } catch (e) { out = ((e && e.stdout) || '') + ((e && e.stderr) || ''); }
+      for (const line of out.split(/\r?\n/)) {
+        if (!line) continue;
+        if (/driver: \[QuarkShare\][^\n]*Error:/i.test(line) || /QuarkShare[^\n]*st invalid/i.test(line)) h.quark = 'invalid';
+        if (/driver: \[Aliyundrive/i.test(line) && /(RefreshTokenExpired|expired refresh_token|InvalidParameter\.RefreshToken|invalid_grant|failed to refresh token|refresh token is invalid)/i.test(line)) {
+          h.mytoken = 'expired';
+          if (h.opentoken === 'ok') h.opentoken = 'invalid';
+        }
+        if (/ForbiddenNoPermission\.File/.test(line)) {
+          if (h.mytoken === 'ok') h.mytoken = 'invalid';
+          if (h.opentoken === 'ok') h.opentoken = 'invalid';
+        }
+      }
+    }
+  } catch (_) {}
+  tokenHealth = h;
+  broadcast();
+  return h;
 }
 async function getToken(force = false) {
   if (!force && token && Date.now() - tokenTime < 1800000) return token;
@@ -567,6 +622,7 @@ async function downloadItem(item) {
     const size = info.size || 0;
     item.size = size;
     if (!info.raw_url || /abnormal\.png/i.test(info.raw_url)) {
+      checkTokenHealth().catch(() => {});
       throw new Error('小雅返回异常直链（abnormal.png）：阿里云盘转存/取链失败（可能分享失效、转存额度受限或触发限流），稍后自动重试');
     }
     const urlRef = { value: info.raw_url };
@@ -851,6 +907,8 @@ app.whenReady().then(() => {
   createTray();
   logLine(`应用启动（下载目录: ${settings.downloadDir}，线程: ${settings.threads}）`);
   refreshContainer();
+  setTimeout(() => { checkTokenHealth().catch(() => {}); }, 3000);
+  setInterval(() => { checkTokenHealth().catch(() => {}); }, 60000);
   startEngine();
   setInterval(refreshContainer, 5000);
   setInterval(() => { updateSpeed(); broadcast(); }, 1500);
@@ -868,6 +926,7 @@ app.whenReady().then(() => {
     await docker(['start', settings.container]);
     await new Promise(r => setTimeout(r, 4000));
     await refreshContainer();
+    await checkTokenHealth().catch(() => {});
     return getState();
   });
   ipcMain.handle('stop-container', async () => {
