@@ -190,7 +190,9 @@ async function refreshAliyunToken(kind) {
       throw new Error(result === 'canceled' ? '已取消扫码' : result === 'failure' ? '扫码失败，请重试' : '等待扫码超时（3 分钟）');
     }
     setAuthStatus('success', '扫码成功，正在更新配置…');
+    let files = [];
     if (kind === 'mytoken') {
+      files = ['mytoken.txt', 'temp_transfer_folder_id.txt', 'folder_type.txt'];
       logLine('Refresh Token 已更新，正在重建「小雅转存文件夹」并更新目录 ID…');
       const out = await docker(['run', '--rm', '-v', `${configDir}:/data`, '-e', 'LANG=C.UTF-8',
         'ddsderek/xiaoya-glue:python', '/get_folder_id/get_folder_id.py', '--data_path=/data', '--drive_mode=r'], 180000);
@@ -198,9 +200,11 @@ async function refreshAliyunToken(kind) {
       logLine('转存目录已更新: ' + line);
       setAuthStatus('success', '已更新 Refresh Token 和转存目录，正在重启小雅（约 45 秒）…');
     } else if (kind === 'opentoken') {
+      files = ['myopentoken.txt', 'opentoken_url.txt'];
       logLine('Open Token 已更新（myopentoken.txt）');
       setAuthStatus('success', 'Open Token 已更新，正在重启小雅（约 45 秒）…');
     } else {
+      files = ['quark_cookie.txt'];
       logLine('夸克 Cookie 已更新（quark_cookie.txt）');
       setAuthStatus('success', '夸克 Cookie 已更新，正在重启小雅（约 45 秒）…');
     }
@@ -212,9 +216,10 @@ async function refreshAliyunToken(kind) {
     tokenTime = 0;
     await refreshContainer();
     startEngine();
-    logLine('授权完成，小雅已重启');
+    const summary = `刷新成功：已更新 ${files.join('、')}，并已重启小雅`;
+    logLine('授权完成：' + summary);
     setAuthStatus('success', '授权完成');
-    return { ok: true, message: '授权成功，配置已更新并重启小雅' };
+    return { ok: true, message: summary, files };
   } catch (err) {
     const msg = String((err && err.message) || err);
     logLine('授权失败: ' + msg);

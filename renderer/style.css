@@ -207,3 +207,6 @@ th,td{text-align:left;vertical-align:middle}
 .ctx-item:hover{background:#eef2ff;color:#4338ca}
 .ctx-item.danger{color:#e11d48}
 .ctx-item.danger:hover{background:#fff1f2;color:#e11d48}
+.auth-result{display:none;margin-top:12px;padding:9px 13px;border-radius:10px;font-size:13px;font-weight:600;line-height:1.55;word-break:break-all}
+.auth-result.success{display:block;background:#ecfdf5;color:#047857;border:1px solid #d1fae5}
+.auth-result.failure{display:block;background:#fff1f2;color:#e11d48;border:1px solid #fecdd3}

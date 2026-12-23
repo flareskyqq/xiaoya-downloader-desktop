@@ -390,9 +390,21 @@ async function doRefreshToken(kind) {
   label.textContent = '处理中…';
   try {
     const r = await window.api.refreshAliyunToken(kind);
-    alert(r.ok ? r.message : '授权失败：' + r.message);
+    const box = $('authResult');
+    if (r.ok) {
+      const t = new Date();
+      const pad = (n) => String(n).padStart(2, '0');
+      const when = `${pad(t.getHours())}:${pad(t.getMinutes())}:${pad(t.getSeconds())}`;
+      box.textContent = `✓ ${r.message}（${when}）`;
+      box.className = 'auth-result success';
+    } else {
+      box.textContent = '✗ 授权失败：' + r.message;
+      box.className = 'auth-result failure';
+    }
   } catch (e) {
-    alert('授权失败：' + (e.message || e));
+    const box = $('authResult');
+    box.textContent = '✗ 授权失败：' + (e.message || e);
+    box.className = 'auth-result failure';
   } finally {
     btn.disabled = false;
     label.textContent = old;
