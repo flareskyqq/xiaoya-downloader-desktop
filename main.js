@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, shell, Tray, Menu } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, Tray, Menu, nativeImage } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const fsp = require('fs/promises');
@@ -245,7 +245,9 @@ function completedBytesFromMeta(meta, size) {
   let total = 0;
   const count = Math.ceil(size / CHUNK_SIZE);
   for (let i = 0; i < Math.min(count, meta.done.length); i++) {
-    if (meta.done[i]) total += chunkRange(i, size)[1] - chunkRange(i, size)[0] + 1;
+    const len = chunkRange(i, size)[1] - chunkRange(i, size)[0] + 1;
+    if (meta.done[i]) total += len;
+    else if (Array.isArray(meta.part)) total += Math.min(len, Math.max(0, meta.part[i] || 0));
   }
   return total;
 }
@@ -287,7 +289,8 @@ async function downloadItem(item) {
       const parsed = JSON.parse(await fsp.readFile(metaPath, 'utf8'));
       if (parsed.size === size && Array.isArray(parsed.done) && parsed.done.length === totalChunks) meta = parsed;
     } catch (_) {}
-    if (!meta) meta = { size, done: new Array(totalChunks).fill(false) };
+    if (!meta) meta = { size, done: new Array(totalChunks).fill(false), part: new Array(totalChunks).fill(0) };
+    if (!Array.isArray(meta.part) || meta.part.length !== totalChunks) meta.part = new Array(totalChunks).fill(0);
 
     let tmpValid = false;
     try {
@@ -298,15 +301,16 @@ async function downloadItem(item) {
       await handle.close();
       await fsp.truncate(tmp, size);
       meta.done.fill(false);
+      meta.part = new Array(totalChunks).fill(0);
     }
     item.done = completedBytesFromMeta(meta, size);
     saveJson(metaPath, meta);
 
     activeControllers = new Array(workers).fill(null).map(() => new AbortController());
     let cursor = 0;
-    const inFlight = new Array(totalChunks).fill(0);
     const tick = setInterval(() => {
-      item.done = completedBytesFromMeta(meta, size) + inFlight.reduce((a, b) => a + b, 0);
+      item.done = completedBytesFromMeta(meta, size);
+      saveJson(metaPath, meta);
       saveQueue();
       updateSpeed();
       broadcast();
@@ -319,26 +323,38 @@ async function downloadItem(item) {
         if (ci >= totalChunks) break;
         if (meta.done[ci]) continue;
         const [s, e] = chunkRange(ci, size);
-        const r = await fetchChunk(urlRef, s, e, controller);
-        const fh = await fsp.open(tmp, 'r+');
-        try {
-          let offset = s;
-          if (r.body) {
-            const reader = r.body.getReader();
-            while (true) {
-              const { value, done } = await reader.read();
-              if (done) break;
-              await fh.write(value, 0, value.length, offset);
-              offset += value.length;
-              inFlight[ci] = offset - s;
+        const len = e - s + 1;
+        let offset = s + Math.min(len, Math.max(0, meta.part[ci] || 0));
+        let attempts = 0;
+        while (offset <= e && running && gen === engineGen) {
+          try {
+            const r = await fetchChunk(urlRef, offset, e, controller);
+            const fh = await fsp.open(tmp, 'r+');
+            try {
+              if (r.body) {
+                const reader = r.body.getReader();
+                while (true) {
+                  const { value, done } = await reader.read();
+                  if (done) break;
+                  await fh.write(value, 0, value.length, offset);
+                  offset += value.length;
+                  meta.part[ci] = offset - s;
+                }
+              }
+            } finally {
+              await fh.close();
             }
+          } catch (err) {
+            if (controller.signal.aborted || !running || gen !== engineGen) break;
+            attempts++;
+            if (attempts >= 5) throw err;
+            await new Promise(r => setTimeout(r, 800));
           }
-        } finally {
-          await fh.close();
         }
-        if (offset - s !== e - s + 1) throw new Error(`分片 ${ci} 不完整`);
-        inFlight[ci] = 0;
+        if (!running || gen !== engineGen) return;
+        if (offset - s !== len) throw new Error(`分片 ${ci} 不完整`);
         meta.done[ci] = true;
+        meta.part[ci] = len;
         saveJson(metaPath, meta);
       }
     };
@@ -392,10 +408,9 @@ async function pump() {
 }
 
 function createWindow() {
-  const iconPath = path.join(__dirname, 'assets', 'icon.png');
   mainWindow = new BrowserWindow({
     width: 1160, height: 800, minWidth: 900, minHeight: 600,
-    title: '小雅下载器', backgroundColor: '#fafafa', icon: iconPath,
+    title: '小雅下载器', backgroundColor: '#fafafa',
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true },
   });
   mainWindow.webContents.on('console-message', (_, level, message) => console.log('[renderer]', level, message));
@@ -410,9 +425,15 @@ function createWindow() {
   mainWindow.on('closed', () => { mainWindow = null; });
 }
 
-function createTray() {
-  const iconPath = path.join(__dirname, 'assets', 'icon.png');
-  tray = new Tray(iconPath);
+async function createTray() {
+  let icon;
+  try { icon = await app.getFileIcon(process.execPath); } catch (_) {}
+  try {
+    tray = new Tray(icon && !icon.isEmpty() ? icon : nativeImage.createEmpty());
+  } catch (err) {
+    console.error('[tray] create failed', err);
+    return;
+  }
   tray.setToolTip('小雅下载器');
   tray.setContextMenu(Menu.buildFromTemplate([
     {
