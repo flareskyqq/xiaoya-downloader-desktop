@@ -35,16 +35,17 @@ function renderState(s) {
   const done = s.queue.filter(x => x.status === 'done').length;
   const dl = s.queue.filter(x => x.status === 'downloading').length;
   const anyQueued = s.queue.some(x => x.status === 'queued');
-  const paused = !s.running && anyQueued;
+  const anyPaused = s.queue.some(x => x.status === 'paused');
+  const paused = !s.running && (anyPaused || anyQueued);
   $('summary').textContent = `队列 ${s.queue.length} 项 · 已完成 ${done} · 下载中 ${dl}` + (dl > 0 ? ` · ${fmt(s.speed)}/s` : '') + (paused ? ' · 已暂停' : '');
   $('progressTitle').textContent = `${s.queue.length} 个任务`;
   const toggle = $('btnToggleAll');
-  if (s.running && (dl > 0 || anyQueued)) {
+  if (dl > 0 || (s.running && anyQueued)) {
     toggle.style.display = '';
     toggle.dataset.action = 'pause';
     toggle.className = 'btn btn-stop';
     $('btnToggleAllText').textContent = '暂停全部';
-  } else if (!s.running && anyQueued) {
+  } else if (anyPaused || (!s.running && anyQueued)) {
     toggle.style.display = '';
     toggle.dataset.action = 'resume';
     toggle.className = 'btn btn-add';
@@ -58,23 +59,45 @@ function renderState(s) {
 function renderProgress() {
   const rows = state.queue.map(it => {
     const pct = it.status === 'done' ? 100 : (it.size > 0 ? Math.min(100, it.done / it.size * 100) : 0);
-    const statusText = it.status === 'queued' ? (state.running ? '排队中' : '已暂停') : ({ done: '已完成', downloading: '下载中' }[it.status] || it.status);
-    const icon = { done: ICON_DONE, downloading: ICON_DOWNLOADING, queued: ICON_QUEUED }[it.status] || '';
+    const statusText = it.status === 'paused' ? '已暂停'
+      : it.status === 'queued' ? (state.running ? '排队中' : '已暂停')
+      : ({ done: '已完成', downloading: '下载中' }[it.status] || it.status);
+    const icon = it.status === 'done' ? ICON_DONE : it.status === 'downloading' ? ICON_DOWNLOADING : ICON_QUEUED;
     const rowCls = it.status === 'downloading' ? 'row-active' : it.status === 'done' ? 'row-done' : 'row-queued';
+    const pillCls = it.status === 'paused' ? 'queued' : it.status;
     const errHtml = it.error ? `<span class="err-text" title="${esc(it.error)}">${esc(it.error.slice(0, 40))}</span>` : '';
+    let actionHtml = '<span class="noop">—</span>';
+    if (it.status !== 'done') {
+      const effPaused = it.status === 'paused' || (it.status === 'queued' && !state.running);
+      const toggleBtn = effPaused
+        ? `<button class="btn-xs primary" data-resume="${esc(it.key)}">开始</button>`
+        : `<button class="btn-xs" data-pause="${esc(it.key)}">暂停</button>`;
+      actionHtml = `<div class="search-actions">${toggleBtn}<button class="btn-cancel" data-cancel="${esc(it.key)}">取消</button></div>`;
+    }
     return `<tr class="${rowCls}">
-      <td><span class="pill ${it.status}">${icon}<span>${statusText}</span></span>${errHtml}</td>
+      <td><span class="pill ${pillCls}">${icon}<span>${statusText}</span></span>${errHtml}</td>
       <td class="cell-dir" title="${esc(it.path)}">${esc(it.path)}</td>
       <td class="cell-file" title="${esc(it.name)}">${esc(it.name)}</td>
       <td><div class="progress-cell"><div class="bar"><div class="bar-fill" style="width:${pct.toFixed(1)}%"></div></div><span class="pct">${Math.round(pct)}%</span></div></td>
       <td class="cell-size"><span class="size-done">${fmt(it.done)}</span><span class="size-total"> / ${it.size ? fmt(it.size) : '?'}</span></td>
       <td class="speed">${it.status === 'downloading' ? fmt(state.speed) + '/s' : ''}</td>
-      <td class="cell-action">${it.status === 'done' ? '<span class="noop">—</span>' : '<button class="btn-cancel" data-cancel="' + esc(it.key) + '">取消</button>'}</td>
+      <td class="cell-action">${actionHtml}</td>
     </tr>`;
   }).join('');
   $('progressRows').innerHTML = rows || '<tr class="empty-row"><td colspan="7">队列为空，去「浏览目录」勾选文件加入下载队列</td></tr>';
+  $('progressRows').querySelectorAll('[data-pause]').forEach(b => {
+    b.onclick = () => window.api.pauseItem(b.dataset.pause);
+  });
+  $('progressRows').querySelectorAll('[data-resume]').forEach(b => {
+    b.onclick = () => window.api.resumeItem(b.dataset.resume);
+  });
   $('progressRows').querySelectorAll('[data-cancel]').forEach(b => {
-    b.onclick = () => window.api.cancelItem(b.dataset.cancel);
+    b.onclick = () => {
+      const key = b.dataset.cancel;
+      const it = state.queue.find(x => x.key === key);
+      const nm = it ? it.name : key;
+      if (confirm(`确定要取消任务「${nm}」吗？\n已下载的临时文件会被删除，进度不会保留。`)) window.api.cancelItem(key);
+    };
   });
 }
 
@@ -290,8 +313,8 @@ $('btnAdd').onclick = async () => {
 $('btnClearDone').onclick = () => window.api.clearDone();
 $('btnToggleAll').onclick = async () => {
   const act = $('btnToggleAll').dataset.action;
-  if (act === 'pause') await window.api.stopEngine();
-  else if (act === 'resume') await window.api.startEngine();
+  if (act === 'pause') await window.api.pauseAll();
+  else if (act === 'resume') await window.api.resumeAll();
 };
 $('btnChooseDir').onclick = async () => {
   const d = await window.api.chooseDir();

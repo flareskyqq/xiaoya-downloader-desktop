@@ -340,6 +340,46 @@ function stopEngine() {
   saveQueue();
   broadcast();
 }
+function pauseAll() {
+  stopEngine();
+  let changed = false;
+  for (const x of queue) {
+    if (x.status === 'queued' || x.status === 'downloading') { x.status = 'paused'; changed = true; }
+  }
+  if (changed) { saveQueue(); broadcast(); }
+  logLine('暂停全部任务');
+}
+function resumeAll() {
+  let changed = false;
+  for (const x of queue) {
+    if (x.status === 'paused') { x.status = 'queued'; changed = true; }
+  }
+  if (changed) { saveQueue(); broadcast(); }
+  logLine('开始全部任务');
+  startEngine();
+}
+function pauseItem(key) {
+  const item = queue.find(x => x.key === key);
+  if (!item || item.status === 'done' || item.status === 'paused') return;
+  item.status = 'paused';
+  logLine(`暂停任务: ${key}`);
+  if (activeItem && activeItem.key === key) {
+    activeControllers.forEach(c => { try { c.abort(); } catch (_) {} });
+  }
+  saveQueue();
+  broadcast();
+}
+function resumeItem(key) {
+  const item = queue.find(x => x.key === key);
+  if (!item || item.status === 'done') return;
+  if (item.status !== 'paused' && item.status !== 'queued') return;
+  item.status = 'queued';
+  item.error = '';
+  logLine(`开始任务: ${key}`);
+  saveQueue();
+  broadcast();
+  if (!running) startEngine(); else pump();
+}
 function localPath(item) {
   const parts = item.path.split('/').filter(Boolean);
   const leaf = parts.length ? parts[parts.length - 1] : '';
@@ -556,7 +596,7 @@ async function downloadItem(item) {
     }
 
     if (aborted || !running || gen !== engineGen) {
-      item.status = 'queued';
+      if (item.status !== 'paused') item.status = 'queued';
       item.done = completedBytesFromMeta(meta, size);
       return;
     }
@@ -752,6 +792,10 @@ app.whenReady().then(() => {
   ipcMain.handle('get-state', () => getState());
   ipcMain.handle('start-engine', () => { startEngine(); return getState(); });
   ipcMain.handle('stop-engine', () => { stopEngine(); return getState(); });
+  ipcMain.handle('pause-all', () => { pauseAll(); return getState(); });
+  ipcMain.handle('resume-all', () => { resumeAll(); return getState(); });
+  ipcMain.handle('pause-item', (_, key) => { pauseItem(key); return getState(); });
+  ipcMain.handle('resume-item', (_, key) => { resumeItem(key); return getState(); });
   ipcMain.handle('start-container', async () => {
     await docker(['start', settings.container]);
     await new Promise(r => setTimeout(r, 4000));
