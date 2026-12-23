@@ -3,6 +3,11 @@ let currentPath = '';
 let browseItems = [];
 let selected = new Set();
 
+const ICON_DONE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.6 4.4 4.4L19 7.4"/></svg>';
+const ICON_DOWNLOADING = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4.8v13.6"/><path d="m6.8 13.4 5.2 5.2 5.2-5.2"/></svg>';
+const ICON_QUEUED = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.2"/><path d="M12 7.6V12l3 1.8"/></svg>';
+const ICON_FOLDER = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.8 7.2A1.7 1.7 0 0 1 5.5 5.5h4.1l2 2h6.9a1.7 1.7 0 0 1 1.7 1.7v7.6a1.7 1.7 0 0 1-1.7 1.7H5.5a1.7 1.7 0 0 1-1.7-1.7V7.2Z"/></svg>';
+
 function fmt(n) {
   if (!n || n <= 0) return '0 B';
   const u = ['B', 'KB', 'MB', 'GB', 'TB'];
@@ -18,7 +23,7 @@ function $(id) { return document.getElementById(id); }
 function renderState(s) {
   state = s;
   const cOk = s.containerStatus === 'running';
-  $('containerBadge').textContent = '小雅: ' + (cOk ? '运行中' : s.containerStatus === 'missing' ? '未找到容器' : '已停止');
+  $('containerBadge').textContent = '小雅：' + (cOk ? '运行中' : s.containerStatus === 'missing' ? '未找到容器' : '已停止');
   $('containerBadge').className = 'badge ' + (cOk ? 'ok' : 'off');
   $('btnStartContainer').disabled = cOk;
   $('btnStopContainer').disabled = !cOk;
@@ -26,22 +31,27 @@ function renderState(s) {
   const done = s.queue.filter(x => x.status === 'done').length;
   const dl = s.queue.filter(x => x.status === 'downloading').length;
   $('summary').textContent = `队列 ${s.queue.length} 项 · 已完成 ${done} · 下载中 ${dl}` + (dl > 0 ? ` · ${fmt(s.speed)}/s` : '');
+  $('progressTitle').textContent = `${s.queue.length} 个任务`;
   renderProgress();
 }
 function renderProgress() {
   const rows = state.queue.map(it => {
     const pct = it.status === 'done' ? 100 : (it.size > 0 ? Math.min(100, it.done / it.size * 100) : 0);
     const statusText = { done: '已完成', downloading: '下载中', queued: '排队中' }[it.status] || it.status;
-    return `<tr>
-      <td class="st-${it.status}">${statusText}${it.error ? '<br><small style="color:#c62828">' + esc(it.error.slice(0, 40)) + '</small>' : ''}</td>
-      <td>${esc(it.path)}</td><td>${esc(it.name)}</td>
-      <td><div class="bar-bg"><div class="bar-fill" style="width:${pct.toFixed(1)}%"></div></div></td>
-      <td>${fmt(it.done)} / ${it.size ? fmt(it.size) : '?'}</td>
-      <td>${it.status === 'downloading' ? fmt(state.speed) + '/s' : ''}</td>
-      <td>${it.status === 'done' ? '' : '<button class="small" data-cancel="' + esc(it.key) + '">取消</button>'}</td>
+    const icon = { done: ICON_DONE, downloading: ICON_DOWNLOADING, queued: ICON_QUEUED }[it.status] || '';
+    const rowCls = it.status === 'downloading' ? 'row-active' : it.status === 'done' ? 'row-done' : 'row-queued';
+    const errHtml = it.error ? `<span class="err-text" title="${esc(it.error)}">${esc(it.error.slice(0, 40))}</span>` : '';
+    return `<tr class="${rowCls}">
+      <td><span class="pill ${it.status}">${icon}<span>${statusText}</span></span>${errHtml}</td>
+      <td class="cell-dir" title="${esc(it.path)}">${esc(it.path)}</td>
+      <td class="cell-file" title="${esc(it.name)}">${esc(it.name)}</td>
+      <td><div class="progress-cell"><div class="bar"><div class="bar-fill" style="width:${pct.toFixed(1)}%"></div></div><span class="pct">${Math.round(pct)}%</span></div></td>
+      <td class="cell-size"><span class="size-done">${fmt(it.done)}</span><span class="size-total"> / ${it.size ? fmt(it.size) : '?'}</span></td>
+      <td class="speed">${it.status === 'downloading' ? fmt(state.speed) + '/s' : ''}</td>
+      <td class="cell-action">${it.status === 'done' ? '<span class="noop">—</span>' : '<button class="btn-cancel" data-cancel="' + esc(it.key) + '">取消</button>'}</td>
     </tr>`;
   }).join('');
-  $('progressRows').innerHTML = rows || '<tr><td colspan="7">队列为空，去「浏览目录」勾选文件加入下载队列</td></tr>';
+  $('progressRows').innerHTML = rows || '<tr class="empty-row"><td colspan="7">队列为空，去「浏览目录」勾选文件加入下载队列</td></tr>';
   $('progressRows').querySelectorAll('[data-cancel]').forEach(b => {
     b.onclick = () => window.api.cancelItem(b.dataset.cancel);
   });
@@ -67,7 +77,7 @@ function renderBreadcrumb() {
   const parts = currentPath.split('/').filter(Boolean);
   let html = '<a data-path="">根目录</a>';
   parts.forEach((name, i) => {
-    html += ' / <a data-path="' + esc(parts.slice(0, i + 1).join('/')) + '">' + esc(name) + '</a>';
+    html += '<span class="crumb-sep">/</span><a data-path="' + esc(parts.slice(0, i + 1).join('/')) + '">' + esc(name) + '</a>';
   });
   $('breadcrumb').innerHTML = html;
   $('breadcrumb').querySelectorAll('a').forEach(a => {
@@ -76,15 +86,15 @@ function renderBreadcrumb() {
 }
 function renderBrowse() {
   const rows = browseItems.map(it => {
-    const key = it.path;
-    const cls = it.isDir ? 'dirlink' : '';
+    const cls = it.isDir ? 'dirlink' : 'filelink';
+    const icon = it.isDir ? ICON_FOLDER : '';
     return `<tr>
-      <td><input type="checkbox" data-name="${esc(it.name)}" ${selected.has(it.name) ? 'checked' : ''}></td>
-      <td><span class="${cls}" data-dir="${esc(it.path)}">${esc(it.name)}</span></td>
-      <td>${it.isDir ? '-' : fmt(it.size)}</td>
+      <td class="ta-c"><input type="checkbox" class="chk" data-name="${esc(it.name)}" ${selected.has(it.name) ? 'checked' : ''}></td>
+      <td><span class="${cls}" data-dir="${esc(it.path)}">${icon}<span>${esc(it.name)}</span></span></td>
+      <td class="ta-r num">${it.isDir ? '-' : fmt(it.size)}</td>
     </tr>`;
   }).join('');
-  $('browseRows').innerHTML = rows || '<tr><td colspan="3">空目录</td></tr>';
+  $('browseRows').innerHTML = rows || '<tr class="empty-row"><td colspan="3">空目录</td></tr>';
   $('browseRows').querySelectorAll('input[type=checkbox]').forEach(cb => {
     cb.onchange = () => { cb.checked ? selected.add(cb.dataset.name) : selected.delete(cb.dataset.name); };
   });
