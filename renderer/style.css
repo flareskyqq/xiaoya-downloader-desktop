@@ -192,3 +192,9 @@ th,td{text-align:left;vertical-align:middle}
 /* ---------- 日志页 ---------- */
 .log-card{background:#0f172a;border-color:#0f172a;max-height:calc(100vh - 240px);overflow:auto;padding:16px 20px}
 .log-view{margin:0;font-family:Consolas,"Cascadia Mono","Courier New",monospace;font-size:12.5px;line-height:1.7;color:#cbd5e1;white-space:pre-wrap;word-break:break-all;min-height:120px}
+
+/* ---------- 账号授权 ---------- */
+.auth-section{margin-top:20px;padding-top:16px;border-top:1px solid #eef1f7}
+.auth-section h2{margin-bottom:6px}
+.auth-section .settings-hint{margin:0 0 12px}
+.auth-section .settings-actions{flex-wrap:wrap}

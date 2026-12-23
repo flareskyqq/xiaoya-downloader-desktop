@@ -119,6 +119,7 @@ function fillSettings() {
   $('setUser').value = s.username;
   $('setPass').value = s.password;
   $('setContainer').value = s.container;
+  $('setConfigDir').value = s.configDir || '';
   $('setCloseAction').value = s.closeAction || 'tray';
 }
 
@@ -264,10 +265,32 @@ $('btnSaveSettings').onclick = async () => {
     username: $('setUser').value.trim(),
     password: $('setPass').value.trim(),
     container: $('setContainer').value.trim(),
+    configDir: $('setConfigDir').value.trim(),
     closeAction: $('setCloseAction').value,
   });
   alert('设置已保存');
 };
+
+async function doRefreshToken(kind) {
+  const btn = kind === 'mytoken' ? $('btnAuthMytoken') : $('btnAuthOpentoken');
+  const label = btn.querySelector('span');
+  const old = label.textContent;
+  const name = kind === 'mytoken' ? 'Refresh Token（mytoken.txt）' : 'Open Token（myopentoken.txt）';
+  if (!confirm(`将用扫码账号的新 token 覆盖当前 ${name} 并重启小雅。\n当前下载会暂停约 1 分钟，确定继续吗？`)) return;
+  btn.disabled = true;
+  label.textContent = '处理中…';
+  try {
+    const r = await window.api.refreshAliyunToken(kind);
+    alert(r.ok ? r.message : '授权失败：' + r.message);
+  } catch (e) {
+    alert('授权失败：' + (e.message || e));
+  } finally {
+    btn.disabled = false;
+    label.textContent = old;
+  }
+}
+$('btnAuthMytoken').onclick = () => doRefreshToken('mytoken');
+$('btnAuthOpentoken').onclick = () => doRefreshToken('opentoken');
 
 window.api.onState(renderState);
 (async () => {

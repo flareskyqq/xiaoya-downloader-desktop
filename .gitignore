@@ -7,3 +7,4 @@ dist/
 icon-candidates/
 theme-candidates/
 build-*.log
+build/_preview/

@@ -113,6 +113,7 @@
         <label class="field"><span class="field-label">下载线程数 <em>1~8，推荐 4；太高会被阿里云盘 403 限流</em></span><input type="number" id="setThreads" min="1" max="8"></label>
         <label class="field"><span class="field-label">本地下载目录</span><span class="input-row"><input type="text" id="setDownloadDir"><button id="btnChooseDir" class="btn btn-refresh"><span>选择…</span></button></span></label>
         <label class="field"><span class="field-label">小雅 Docker 容器名</span><input type="text" id="setContainer"></label>
+        <label class="field"><span class="field-label">小雅配置目录 <em>容器 /data 挂载的宿主机目录；留空自动检测</em></span><input type="text" id="setConfigDir" placeholder="例如 E:/xiaoya/data/xiaoya（留空自动检测）"></label>
         <label class="field"><span class="field-label">小雅地址</span><input type="text" id="setBaseUrl"></label>
         <div class="field-row">
           <label class="field"><span class="field-label">小雅账号</span><input type="text" id="setUser"></label>
@@ -120,6 +121,14 @@
         </div>
         <label class="field"><span class="field-label">点击关闭按钮时</span><select id="setCloseAction"><option value="tray">最小化到系统托盘（下载继续，托盘图标可显示/退出）</option><option value="exit">直接退出程序（下次启动可从已下进度续传）</option></select></label>
         <div class="settings-actions"><button id="btnSaveSettings" class="btn primary"><span>保存设置</span></button><p class="settings-hint">仅当修改线程数或下载目录时才会重启下载引擎；支持断点续传，重启不会丢失已下载的分片。</p></div>
+        <div class="auth-section">
+          <h2>阿里云盘账号授权</h2>
+          <p class="settings-hint">换号或 token 过期时使用：点击按钮，用阿里云盘 App 扫描弹出的二维码，程序会自动更新对应 token 文件并重启小雅（约需 1 分钟，期间下载会暂停）。</p>
+          <div class="settings-actions">
+            <button id="btnAuthMytoken" class="btn btn-refresh"><span>刷新 Refresh Token（扫码）</span></button>
+            <button id="btnAuthOpentoken" class="btn btn-refresh"><span>刷新 Open Token（扫码）</span></button>
+          </div>
+        </div>
       </div>
     </section>
 

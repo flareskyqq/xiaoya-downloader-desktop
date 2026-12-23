@@ -2,7 +2,7 @@ const { app, BrowserWindow, ipcMain, dialog, shell, Tray, Menu, nativeImage, scr
 const path = require('path');
 const fs = require('fs');
 const fsp = require('fs/promises');
-const { execFile } = require('child_process');
+const { execFile, spawn } = require('child_process');
 const { promisify } = require('util');
 
 const execFileAsync = promisify(execFile);
@@ -16,6 +16,7 @@ const DEFAULT_SETTINGS = {
   username: 'dav',
   password: 'guest_Api789',
   container: 'xiaoya-alist',
+  configDir: '',
 };
 
 let settings = loadJson(path.join(app.getPath('userData'), 'settings.json'), DEFAULT_SETTINGS);
@@ -111,8 +112,104 @@ function clampThreads(n) {
   return Math.max(1, Math.min(8, parseInt(n, 10) || 4));
 }
 
-async function docker(args) {
-  return (await execFileAsync('docker', args, { env: DOCKER_ENV, timeout: 20000 })).stdout.trim();
+async function docker(args, timeout = 20000) {
+  return (await execFileAsync('docker', args, { env: DOCKER_ENV, timeout })).stdout.trim();
+}
+let authWindow = null;
+let authBusy = false;
+function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+
+async function getConfigDir() {
+  if (settings.configDir && fs.existsSync(settings.configDir)) return settings.configDir.replace(/\\/g, '/');
+  try {
+    const out = await docker(['inspect', settings.container, '--format', '{{json .Mounts}}']);
+    const mounts = JSON.parse(out);
+    const m = mounts.find(x => x.Destination === '/data');
+    if (m && m.Source) {
+      settings.configDir = m.Source.replace(/\\/g, '/');
+      saveSettings();
+      return settings.configDir;
+    }
+  } catch (_) {}
+  throw new Error('无法确定小雅配置目录，请在设置里填写「小雅配置目录（/data 挂载目录）」');
+}
+
+async function refreshAliyunToken(kind) {
+  if (authBusy) return { ok: false, message: '正在授权中，请先完成当前扫码窗口' };
+  authBusy = true;
+  let configDir = '';
+  try {
+    configDir = await getConfigDir();
+    logLine(`开始扫码授权: ${kind === 'mytoken' ? 'Refresh Token（mytoken.txt）' : 'Open Token（myopentoken.txt）'}，配置目录: ${configDir}`);
+    await docker(['rm', '-f', 'xiaoya-auth']).catch(() => {});
+    const script = kind === 'mytoken'
+      ? ['/aliyuntoken/aliyuntoken.py', '--qrcode_mode=web', '--api_url=base']
+      : ['/aliyunopentoken/aliyunopentoken.py', '--qrcode_mode=web', '--api_url=auth.xiaoya.pro'];
+    spawn('docker', ['run', '--rm', '--name', 'xiaoya-auth', '-p', '34256:34256',
+      '-v', `${configDir}:/data`, '-e', 'LANG=C.UTF-8', 'ddsderek/xiaoya-glue:python', ...script],
+      { env: DOCKER_ENV, stdio: 'ignore' });
+    let ready = false;
+    for (let i = 0; i < 120; i++) {
+      await sleep(500);
+      try {
+        const r = await fetch('http://127.0.0.1:34256/status');
+        if (r.ok) { ready = true; break; }
+      } catch (_) {}
+    }
+    if (!ready) throw new Error('二维码服务启动超时（首次使用需要拉取镜像 ddsderek/xiaoya-glue:python，请检查网络或 Docker）');
+    authWindow = new BrowserWindow({
+      width: 440, height: 600, parent: mainWindow || undefined, modal: !!mainWindow, resizable: false,
+      title: '扫码授权', backgroundColor: '#ffffff', autoHideMenuBar: true,
+      webPreferences: { preload: path.join(__dirname, 'preload-auth.js'), contextIsolation: true },
+    });
+    authWindow.removeMenu();
+    authWindow.loadFile(path.join(__dirname, 'renderer', 'auth.html'), { query: { kind } });
+    authWindow.webContents.once('did-finish-load', () => {
+      if (authWindow && !authWindow.isDestroyed()) authWindow.webContents.send('auth-status', { state: 'waiting', message: '等待扫码…' });
+    });
+    let result = 'timeout';
+    const deadline = Date.now() + 180000;
+    while (Date.now() < deadline) {
+      await sleep(800);
+      if (!authWindow || authWindow.isDestroyed()) { result = 'canceled'; break; }
+      try {
+        const j = await (await fetch('http://127.0.0.1:34256/status')).json();
+        if (j.status === 'success') { result = 'success'; break; }
+        if (j.status === 'failure') { result = 'failure'; break; }
+      } catch (_) {}
+    }
+    if (result !== 'success') {
+      throw new Error(result === 'canceled' ? '已取消扫码' : result === 'failure' ? '扫码失败，请重试' : '等待扫码超时（3 分钟）');
+    }
+    if (kind === 'mytoken') {
+      logLine('Refresh Token 已更新，正在重建「小雅转存文件夹」并更新目录 ID…');
+      const out = await docker(['run', '--rm', '-v', `${configDir}:/data`, '-e', 'LANG=C.UTF-8',
+        'ddsderek/xiaoya-glue:python', '/get_folder_id/get_folder_id.py', '--data_path=/data', '--drive_mode=r'], 180000);
+      const line = out.split(/\r?\n/).filter(l => l.includes('folder id')).pop() || '完成';
+      logLine('转存目录已更新: ' + line);
+    } else {
+      logLine('Open Token 已更新（myopentoken.txt）');
+    }
+    logLine('正在重启小雅容器以加载新 token…');
+    stopEngine();
+    await docker(['restart', settings.container], 60000);
+    await sleep(45000);
+    token = '';
+    tokenTime = 0;
+    await refreshContainer();
+    startEngine();
+    logLine('授权完成，小雅已重启');
+    return { ok: true, message: '授权成功，配置已更新并重启小雅' };
+  } catch (err) {
+    const msg = String((err && err.message) || err);
+    logLine('授权失败: ' + msg);
+    return { ok: false, message: msg };
+  } finally {
+    try { await docker(['rm', '-f', 'xiaoya-auth']); } catch (_) {}
+    if (authWindow && !authWindow.isDestroyed()) { try { authWindow.close(); } catch (_) {} }
+    authWindow = null;
+    authBusy = false;
+  }
 }
 async function refreshContainer() {
   try {
@@ -335,7 +432,16 @@ async function fetchChunk(urlRef, start, end, controller, depth = 0) {
   if (!r.ok) {
     let snippet = '';
     try { snippet = (await r.text()).replace(/\s+/g, ' ').slice(0, 180); } catch (_) {}
-    const err = new Error(`HTTP ${r.status}${snippet ? ' ' + snippet : ''}`);
+    let extra = '';
+    if (r.status === 416) {
+      try {
+        const probe = await fetch(urlRef.value, { headers: { Range: 'bytes=0-0', 'User-Agent': 'Mozilla/5.0' } });
+        const cr = probe.headers.get('content-range') || '';
+        try { await probe.body?.cancel(); } catch (_) {}
+        extra = `（远端实际 ${cr || '未知'}，记录大小 ${activeItem ? activeItem.size : '?'}）`;
+      } catch (_) {}
+    }
+    const err = new Error(`HTTP ${r.status}${snippet ? ' ' + snippet : ''}${extra}`);
     err.status = r.status;
     throw err;
   }
@@ -690,6 +796,7 @@ app.whenReady().then(() => {
     if (fs.existsSync(LOG_FILE)) return shell.openPath(LOG_FILE);
     return '日志文件还不存在';
   });
+  ipcMain.handle('refresh-aliyun-token', (_, kind) => refreshAliyunToken(kind));
 });
 
 app.on('before-quit', () => { forceQuit = true; clearTimeout(windowSaveTimer); saveWindowState(); stopEngine(); });

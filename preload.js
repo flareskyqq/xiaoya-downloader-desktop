@@ -17,5 +17,6 @@ contextBridge.exposeInMainWorld('api', {
   openExternal: url => ipcRenderer.invoke('open-external', url),
   getLog: n => ipcRenderer.invoke('get-log', n),
   openLogFile: () => ipcRenderer.invoke('open-log-file'),
+  refreshAliyunToken: kind => ipcRenderer.invoke('refresh-aliyun-token', kind),
   onState: cb => ipcRenderer.on('state', (_, s) => cb(s)),
 });
