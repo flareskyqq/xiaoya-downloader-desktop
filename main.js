@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, shell, Tray, Menu, nativeImage } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, Tray, Menu, nativeImage, screen } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const fsp = require('fs/promises');
@@ -437,19 +437,80 @@ async function pump() {
   }
 }
 
+const WINDOW_STATE_FILE = path.join(app.getPath('userData'), 'window-state.json');
+let windowSaveTimer = null;
+
+function loadWindowState() {
+  try {
+    if (!fs.existsSync(WINDOW_STATE_FILE)) return null;
+    const s = JSON.parse(fs.readFileSync(WINDOW_STATE_FILE, 'utf8'));
+    const isMaximized = !!s.isMaximized;
+    if (![s.x, s.y, s.width, s.height].every(Number.isFinite)) return { isMaximized };
+    const visible = screen.getAllDisplays().some((d) => {
+      const a = d.workArea;
+      const ix = Math.max(0, Math.min(s.x + s.width, a.x + a.width) - Math.max(s.x, a.x));
+      const iy = Math.max(0, Math.min(s.y + s.height, a.y + a.height) - Math.max(s.y, a.y));
+      return ix >= 100 && iy >= 50;
+    });
+    if (!visible) return { isMaximized };
+    return { x: Math.round(s.x), y: Math.round(s.y), width: Math.round(s.width), height: Math.round(s.height), isMaximized };
+  } catch (_) {
+    return null;
+  }
+}
+
+function saveWindowState() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  try {
+    const b = mainWindow.getNormalBounds();
+    saveJson(WINDOW_STATE_FILE, {
+      x: b.x, y: b.y, width: b.width, height: b.height,
+      isMaximized: mainWindow.isMaximized(),
+    });
+  } catch (_) {}
+}
+
+function scheduleSaveWindowState() {
+  clearTimeout(windowSaveTimer);
+  windowSaveTimer = setTimeout(saveWindowState, 400);
+}
+
 function createWindow() {
   const appIcon = path.join(__dirname, 'assets', 'icon.png');
-  mainWindow = new BrowserWindow({
-    width: 1160, height: 800, minWidth: 900, minHeight: 600,
+  const saved = loadWindowState();
+  const winOpts = {
+    width: saved && saved.width ? saved.width : 1160,
+    height: saved && saved.height ? saved.height : 800,
+    minWidth: 900, minHeight: 600,
     title: '小雅下载器', backgroundColor: '#fafafa',
     autoHideMenuBar: true, icon: appIcon,
+    show: false,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true },
+  };
+  if (saved && Number.isFinite(saved.x) && Number.isFinite(saved.y)) {
+    winOpts.x = saved.x;
+    winOpts.y = saved.y;
+  } else {
+    winOpts.center = true;
+  }
+  mainWindow = new BrowserWindow(winOpts);
+  mainWindow.once('ready-to-show', () => {
+    if (saved && saved.isMaximized) mainWindow.maximize();
+    mainWindow.show();
   });
+  mainWindow.on('resize', scheduleSaveWindowState);
+  mainWindow.on('move', scheduleSaveWindowState);
+  mainWindow.on('maximize', scheduleSaveWindowState);
+  mainWindow.on('unmaximize', scheduleSaveWindowState);
+  mainWindow.on('enter-full-screen', scheduleSaveWindowState);
+  mainWindow.on('leave-full-screen', scheduleSaveWindowState);
   mainWindow.removeMenu();
   mainWindow.webContents.on('console-message', (_, level, message) => console.log('[renderer]', level, message));
   mainWindow.webContents.on('did-fail-load', (_, code, desc) => console.error('[load]', code, desc));
   mainWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'));
   mainWindow.on('close', (e) => {
+    clearTimeout(windowSaveTimer);
+    saveWindowState();
     if (forceQuit) return;
     if (settings.closeAction === 'tray') {
       e.preventDefault();
@@ -564,7 +625,7 @@ app.whenReady().then(() => {
   ipcMain.handle('open-external', (_, url) => shell.openExternal(url));
 });
 
-app.on('before-quit', () => { forceQuit = true; stopEngine(); });
+app.on('before-quit', () => { forceQuit = true; clearTimeout(windowSaveTimer); saveWindowState(); stopEngine(); });
 app.on('window-all-closed', () => {
   stopEngine();
   if (!forceQuit && settings.closeAction === 'tray') return;
