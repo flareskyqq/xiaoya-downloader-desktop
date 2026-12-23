@@ -47,6 +47,38 @@ let forceQuit = false;
 const CHUNK_SIZE = 8 * 1024 * 1024;
 let engineGen = 0;
 let pumping = false;
+let retryTimer = null;
+let consecutiveFailures = 0;
+const LOG_FILE = path.join(app.getPath('userData'), 'download.log');
+
+function logLine(msg) {
+  try {
+    const d = new Date();
+    const p = (n) => String(n).padStart(2, '0');
+    const ts = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+    try { if (fs.statSync(LOG_FILE).size > 5 * 1024 * 1024) fs.renameSync(LOG_FILE, LOG_FILE + '.old'); } catch (_) {}
+    fs.appendFileSync(LOG_FILE, `[${ts}] ${msg}\n`, 'utf8');
+  } catch (_) {}
+}
+function getLogTail(lines = 300) {
+  try {
+    if (!fs.existsSync(LOG_FILE)) return '';
+    const arr = fs.readFileSync(LOG_FILE, 'utf8').split(/\r?\n/);
+    if (arr.length && arr[arr.length - 1] === '') arr.pop();
+    return arr.slice(-lines).join('\n');
+  } catch (_) { return ''; }
+}
+function schedulePump(delay) {
+  if (retryTimer) return;
+  retryTimer = setTimeout(() => { retryTimer = null; pump(); }, delay);
+}
+function fmtBytes(n) {
+  if (!n || n <= 0) return '0 B';
+  const u = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let i = 0;
+  while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
+  return n.toFixed(2) + ' ' + u[i];
+}
 
 function loadJson(file, fallback) {
   try {
@@ -178,7 +210,9 @@ function updateSpeed() {
 function startEngine() {
   if (running) return;
   engineGen++;
+  consecutiveFailures = 0;
   running = true;
+  logLine('下载引擎启动');
   speedHistory = [];
   lastSpeedTime = Date.now();
   lastSpeedDone = activeItem ? activeItem.done : 0;
@@ -187,7 +221,10 @@ function startEngine() {
 }
 function stopEngine() {
   engineGen++;
+  if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
+  consecutiveFailures = 0;
   running = false;
+  logLine('下载引擎停止');
   speed = 0;
   speedHistory = [];
   activeControllers.forEach(c => { try { c.abort(); } catch (_) {} });
@@ -254,6 +291,7 @@ async function enqueue(dirPath, names) {
 function cancelItem(key) {
   const idx = queue.findIndex(x => x.key === key);
   if (idx < 0) return;
+  logLine(`取消任务: ${key}`);
   if (activeItem && activeItem.key === key) {
     activeControllers.forEach(c => { try { c.abort(); } catch (_) {} });
     activeControllers = [];
@@ -286,11 +324,13 @@ async function fetchChunk(urlRef, start, end, controller, depth = 0) {
     headers: { Range: `bytes=${start}-${end}`, 'User-Agent': 'Mozilla/5.0' },
     signal: controller.signal,
   });
-  if (r.status === 403 && depth < 2) {
+  if (r.status === 403 && depth < 1) {
     const fresh = await getFile((activeItem.path ? activeItem.path + '/' : '') + activeItem.name);
     urlRef.value = fresh.raw_url;
+    logLine(`直链返回 403，已刷新直链后重试: ${start}-${end}`);
     return fetchChunk(urlRef, start, end, controller, depth + 1);
   }
+  if (r.status === 403) throw new Error('HTTP 403 直链被拒绝（可能已过期或被限流）');
   if (!r.ok) throw new Error('HTTP ' + r.status);
   return r;
 }
@@ -300,6 +340,7 @@ async function downloadItem(item) {
   activeItem = item;
   item.status = 'downloading';
   item.error = '';
+  logLine(`开始下载: ${item.key}（${fmtBytes(item.size || 0)}）`);
   broadcast();
   const local = localPath(item);
   const tmp = local + '.tmp';
@@ -311,6 +352,7 @@ async function downloadItem(item) {
     const size = info.size || 0;
     item.size = size;
     const urlRef = { value: info.raw_url };
+    logLine(`已获取直链: ${item.key}，大小 ${fmtBytes(size)}`);
     const workers = clampThreads(settings.threads);
     const totalChunks = Math.max(1, Math.ceil(size / CHUNK_SIZE));
 
@@ -376,9 +418,12 @@ async function downloadItem(item) {
             }
           } catch (err) {
             if (controller.signal.aborted || !running || gen !== engineGen) break;
+            const msg = String((err && err.message) || err);
+            if (/403/.test(msg)) throw err;
             attempts++;
-            if (attempts >= 5) throw err;
-            await new Promise(r => setTimeout(r, 800));
+            if (attempts >= 3) throw err;
+            logLine(`分片 ${ci} 读取中断，重试 ${attempts}/3: ${msg.slice(0, 120)}`);
+            await new Promise(r => setTimeout(r, 1500));
           }
         }
         if (!running || gen !== engineGen) return;
@@ -386,6 +431,8 @@ async function downloadItem(item) {
         meta.done[ci] = true;
         meta.part[ci] = len;
         saveJson(metaPath, meta);
+        consecutiveFailures = 0;
+        logLine(`完成分片 ${ci + 1}/${totalChunks}: ${item.name}`);
       }
     };
 
@@ -406,6 +453,7 @@ async function downloadItem(item) {
     await fsp.rename(tmp, local);
     await fsp.rm(metaPath, { force: true });
     item.status = 'done';
+    logLine(`下载完成: ${item.key}（${fmtBytes(item.size || 0)}）`);
   } catch (err) {
     if (gen !== engineGen) return;
     item.status = 'queued';
@@ -414,12 +462,16 @@ async function downloadItem(item) {
       item.done = completedBytesFromMeta(meta, item.size);
     } catch (_) { item.done = 0; }
     item.error = String(err.message || err).slice(0, 200);
+    consecutiveFailures++;
+    const delay = Math.min(120000, 5000 * Math.pow(2, consecutiveFailures - 1));
+    logLine(`下载失败: ${item.key}: ${item.error}（${Math.round(delay / 1000)} 秒后重试，连续第 ${consecutiveFailures} 次）`);
+    schedulePump(delay);
   } finally {
     activeControllers = [];
     if (activeItem === item) activeItem = null;
     saveQueue();
     broadcast();
-    if (running) setTimeout(pump, 100);
+    if (running && !retryTimer) schedulePump(100);
   }
 }
 
@@ -576,6 +628,7 @@ app.whenReady().then(() => {
   Menu.setApplicationMenu(null);
   createWindow();
   createTray();
+  logLine(`应用启动（下载目录: ${settings.downloadDir}，线程: ${settings.threads}）`);
   refreshContainer();
   startEngine();
   setInterval(refreshContainer, 5000);
@@ -623,6 +676,11 @@ app.whenReady().then(() => {
   });
   ipcMain.handle('open-download-dir', () => shell.openPath(settings.downloadDir));
   ipcMain.handle('open-external', (_, url) => shell.openExternal(url));
+  ipcMain.handle('get-log', (_, n) => getLogTail(n || 300));
+  ipcMain.handle('open-log-file', () => {
+    if (fs.existsSync(LOG_FILE)) return shell.openPath(LOG_FILE);
+    return '日志文件还不存在';
+  });
 });
 
 app.on('before-quit', () => { forceQuit = true; clearTimeout(windowSaveTimer); saveWindowState(); stopEngine(); });

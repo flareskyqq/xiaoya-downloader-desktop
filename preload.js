@@ -15,5 +15,7 @@ contextBridge.exposeInMainWorld('api', {
   chooseDir: () => ipcRenderer.invoke('choose-dir'),
   openDownloadDir: () => ipcRenderer.invoke('open-download-dir'),
   openExternal: url => ipcRenderer.invoke('open-external', url),
+  getLog: n => ipcRenderer.invoke('get-log', n),
+  openLogFile: () => ipcRenderer.invoke('open-log-file'),
   onState: cb => ipcRenderer.on('state', (_, s) => cb(s)),
 });

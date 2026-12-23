@@ -127,6 +127,7 @@ function activateTab(name) {
   document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
   $('tab-' + name).classList.add('active');
   if (name === 'settings') fillSettings();
+  if (name === 'logs') loadLog();
 }
 document.querySelectorAll('.tab').forEach(btn => {
   btn.onclick = () => activateTab(btn.dataset.tab);
@@ -209,6 +210,29 @@ $('pgFirst').onclick = () => { searchPage = 1; renderSearch(); };
 $('pgPrev').onclick = () => { searchPage--; renderSearch(); };
 $('pgNext').onclick = () => { searchPage++; renderSearch(); };
 $('pgLast').onclick = () => { searchPage = Math.max(1, Math.ceil(searchResults.length / searchPageSize)); renderSearch(); };
+
+let logLoading = false;
+async function loadLog() {
+  if (logLoading) return;
+  logLoading = true;
+  try {
+    const text = await window.api.getLog(300);
+    const view = $('logView');
+    const lines = text ? text.split('\n') : [];
+    view.textContent = text || '暂无日志';
+    $('logCount').textContent = lines.length + ' 行';
+    view.scrollTop = view.scrollHeight;
+  } catch (e) {
+    $('logView').textContent = '读取日志失败：' + (e.message || e);
+  } finally {
+    logLoading = false;
+  }
+}
+$('btnLogRefresh').onclick = loadLog;
+$('btnLogOpen').onclick = () => window.api.openLogFile();
+setInterval(() => {
+  if (document.querySelector('.tab.active') && document.querySelector('.tab.active').dataset.tab === 'logs') loadLog();
+}, 2500);
 
 $('btnStartContainer').onclick = async () => { await window.api.startContainer(); loadDir(currentPath); };
 $('btnStopContainer').onclick = () => window.api.stopContainer();
