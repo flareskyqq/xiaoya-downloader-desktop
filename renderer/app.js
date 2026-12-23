@@ -34,14 +34,31 @@ function renderState(s) {
   $('btnAdd').disabled = !cOk;
   const done = s.queue.filter(x => x.status === 'done').length;
   const dl = s.queue.filter(x => x.status === 'downloading').length;
-  $('summary').textContent = `队列 ${s.queue.length} 项 · 已完成 ${done} · 下载中 ${dl}` + (dl > 0 ? ` · ${fmt(s.speed)}/s` : '');
+  const anyQueued = s.queue.some(x => x.status === 'queued');
+  const paused = !s.running && anyQueued;
+  $('summary').textContent = `队列 ${s.queue.length} 项 · 已完成 ${done} · 下载中 ${dl}` + (dl > 0 ? ` · ${fmt(s.speed)}/s` : '') + (paused ? ' · 已暂停' : '');
   $('progressTitle').textContent = `${s.queue.length} 个任务`;
+  const toggle = $('btnToggleAll');
+  if (s.running && (dl > 0 || anyQueued)) {
+    toggle.style.display = '';
+    toggle.dataset.action = 'pause';
+    toggle.className = 'btn btn-stop';
+    $('btnToggleAllText').textContent = '暂停全部';
+  } else if (!s.running && anyQueued) {
+    toggle.style.display = '';
+    toggle.dataset.action = 'resume';
+    toggle.className = 'btn btn-add';
+    $('btnToggleAllText').textContent = '开始全部';
+  } else {
+    toggle.style.display = 'none';
+    toggle.dataset.action = '';
+  }
   renderProgress();
 }
 function renderProgress() {
   const rows = state.queue.map(it => {
     const pct = it.status === 'done' ? 100 : (it.size > 0 ? Math.min(100, it.done / it.size * 100) : 0);
-    const statusText = { done: '已完成', downloading: '下载中', queued: '排队中' }[it.status] || it.status;
+    const statusText = it.status === 'queued' ? (state.running ? '排队中' : '已暂停') : ({ done: '已完成', downloading: '下载中' }[it.status] || it.status);
     const icon = { done: ICON_DONE, downloading: ICON_DOWNLOADING, queued: ICON_QUEUED }[it.status] || '';
     const rowCls = it.status === 'downloading' ? 'row-active' : it.status === 'done' ? 'row-done' : 'row-queued';
     const errHtml = it.error ? `<span class="err-text" title="${esc(it.error)}">${esc(it.error.slice(0, 40))}</span>` : '';
@@ -253,6 +270,11 @@ $('btnAdd').onclick = async () => {
   alert('已将 ' + n + ' 个文件加入下载队列');
 };
 $('btnClearDone').onclick = () => window.api.clearDone();
+$('btnToggleAll').onclick = async () => {
+  const act = $('btnToggleAll').dataset.action;
+  if (act === 'pause') await window.api.stopEngine();
+  else if (act === 'resume') await window.api.startEngine();
+};
 $('btnChooseDir').onclick = async () => {
   const d = await window.api.chooseDir();
   if (d) $('setDownloadDir').value = d;
