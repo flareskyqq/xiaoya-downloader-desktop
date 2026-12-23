@@ -324,14 +324,21 @@ async function fetchChunk(urlRef, start, end, controller, depth = 0) {
     headers: { Range: `bytes=${start}-${end}`, 'User-Agent': 'Mozilla/5.0' },
     signal: controller.signal,
   });
-  if (r.status === 403 && depth < 1) {
+  if ((r.status === 403 || r.status === 416) && depth < 1) {
+    let snippet = '';
+    try { snippet = (await r.text()).replace(/\s+/g, ' ').slice(0, 140); } catch (_) {}
     const fresh = await getFile((activeItem.path ? activeItem.path + '/' : '') + activeItem.name);
     urlRef.value = fresh.raw_url;
-    logLine(`直链返回 403，已刷新直链后重试: ${start}-${end}`);
+    logLine(`直链返回 ${r.status}${snippet ? '（' + snippet + '）' : ''}，已刷新直链后重试: ${start}-${end}`);
     return fetchChunk(urlRef, start, end, controller, depth + 1);
   }
-  if (r.status === 403) throw new Error('HTTP 403 直链被拒绝（可能已过期或被限流）');
-  if (!r.ok) throw new Error('HTTP ' + r.status);
+  if (!r.ok) {
+    let snippet = '';
+    try { snippet = (await r.text()).replace(/\s+/g, ' ').slice(0, 180); } catch (_) {}
+    const err = new Error(`HTTP ${r.status}${snippet ? ' ' + snippet : ''}`);
+    err.status = r.status;
+    throw err;
+  }
   return r;
 }
 
@@ -419,7 +426,7 @@ async function downloadItem(item) {
           } catch (err) {
             if (controller.signal.aborted || !running || gen !== engineGen) break;
             const msg = String((err && err.message) || err);
-            if (/403/.test(msg)) throw err;
+            if (/HTTP (403|416)/.test(msg)) throw err;
             attempts++;
             if (attempts >= 3) throw err;
             logLine(`分片 ${ci} 读取中断，重试 ${attempts}/3: ${msg.slice(0, 120)}`);
@@ -483,6 +490,8 @@ async function pump() {
       const item = queue.find(x => x.status === 'queued');
       if (!item) { speed = 0; broadcast(); break; }
       await downloadItem(item);
+      if (!running) break;
+      if (item.status !== 'done') break; // 失败/中断：等退避定时器再试，避免紧循环狂刷
     }
   } finally {
     pumping = false;
