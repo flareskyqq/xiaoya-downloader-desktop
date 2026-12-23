@@ -16,7 +16,6 @@ const DEFAULT_SETTINGS = {
   username: 'dav',
   password: 'guest_Api789',
   container: 'xiaoya-alist',
-  configDir: '',
 };
 
 let settings = loadJson(path.join(app.getPath('userData'), 'settings.json'), DEFAULT_SETTINGS);
@@ -137,8 +136,7 @@ async function getConfigDir() {
     const m = mounts.find(x => x.Destination === '/data' || x.Destination === '/data/');
     if (m && m.Source) return m.Source.replace(/\\/g, '/');
   } catch (_) {}
-  if (settings.configDir && String(settings.configDir).trim()) return settings.configDir.replace(/\\/g, '/');
-  throw new Error(`无法确定小雅配置目录：容器「${settings.container}」未找到 /data 挂载，请在设置里填写「小雅配置目录（/data 挂载目录）」`);
+  throw new Error(`无法确定小雅配置目录：容器「${settings.container}」未找到 /data 挂载。请检查设置里的「小雅 Docker 容器名」是否对应正在运行的小雅容器。`);
 }
 
 async function refreshAliyunToken(kind) {
@@ -280,7 +278,7 @@ async function refreshContainer() {
 async function checkTokenHealth() {
   const h = { mytoken: 'ok', opentoken: 'ok', quark: 'ok', checkedAt: Date.now() };
   let dir = '';
-  try { dir = await getConfigDir(); } catch (_) { dir = settings.configDir || ''; }
+  try { dir = await getConfigDir(); } catch (_) { dir = ''; }
   dir = wslToWin(dir);
   if (!dir || !fs.existsSync(dir)) {
     tokenHealth = { mytoken: 'unknown', opentoken: 'unknown', quark: 'unknown', checkedAt: Date.now() };
@@ -752,6 +750,9 @@ async function downloadItem(item) {
     await fsp.rename(tmp, local);
     await fsp.rm(metaPath, { force: true });
     item.status = 'done';
+    // 已完成的移到队列末尾，队列里始终未完成在前
+    const doneIdx = queue.indexOf(item);
+    if (doneIdx >= 0 && doneIdx !== queue.length - 1) { queue.splice(doneIdx, 1); queue.push(item); }
     logLine(`下载完成: ${item.key}（${fmtBytes(item.size || 0)}）`);
   } catch (err) {
     if (gen !== engineGen) return;

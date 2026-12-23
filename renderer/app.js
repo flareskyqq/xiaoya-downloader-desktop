@@ -64,7 +64,11 @@ function renderState(s) {
   renderProgress();
 }
 function renderProgress() {
-  const rows = state.queue.map(it => {
+  // 未完成的永远排在前面，已完成的排到最后（各自保持原有相对顺序）
+  const sorted = state.queue.map((it, i) => ({ it, i }))
+    .sort((a, b) => ((a.it.status === 'done' ? 1 : 0) - (b.it.status === 'done' ? 1 : 0)) || (a.i - b.i))
+    .map(x => x.it);
+  const rows = sorted.map(it => {
     const pct = it.status === 'done' ? 100 : (it.size > 0 ? Math.min(100, it.done / it.size * 100) : 0);
     const statusText = it.status === 'paused' ? '已暂停'
       : it.status === 'queued' ? (state.running ? '排队中' : '已暂停')
@@ -224,7 +228,6 @@ function fillSettings() {
   $('setUser').value = s.username;
   $('setPass').value = s.password;
   $('setContainer').value = s.container;
-  $('setConfigDir').value = s.configDir || '';
   $('setCloseAction').value = s.closeAction || 'tray';
 }
 
@@ -390,7 +393,6 @@ $('btnSaveSettings').onclick = async () => {
     username: $('setUser').value.trim(),
     password: $('setPass').value.trim(),
     container: $('setContainer').value.trim(),
-    configDir: $('setConfigDir').value.trim(),
     closeAction: $('setCloseAction').value,
   });
   alert('设置已保存');
