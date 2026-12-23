@@ -411,15 +411,33 @@ function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1160, height: 800, minWidth: 900, minHeight: 600,
     title: '小雅下载器', backgroundColor: '#fafafa',
+    autoHideMenuBar: true,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true },
   });
+  mainWindow.removeMenu();
   mainWindow.webContents.on('console-message', (_, level, message) => console.log('[renderer]', level, message));
   mainWindow.webContents.on('did-fail-load', (_, code, desc) => console.error('[load]', code, desc));
   mainWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'));
   mainWindow.on('close', (e) => {
-    if (!forceQuit && settings.closeAction === 'tray') {
+    if (forceQuit) return;
+    if (settings.closeAction === 'tray') {
       e.preventDefault();
       mainWindow.hide();
+      return;
+    }
+    e.preventDefault();
+    const choice = dialog.showMessageBoxSync(mainWindow, {
+      type: 'question',
+      buttons: ['取消', '退出'],
+      defaultId: 0,
+      cancelId: 0,
+      title: '退出确认',
+      message: '确定要退出小雅下载器吗？',
+      detail: '当前下载会暂停，下次启动时可继续下载。',
+    });
+    if (choice === 1) {
+      forceQuit = true;
+      app.quit();
     }
   });
   mainWindow.on('closed', () => { mainWindow = null; });
@@ -460,6 +478,7 @@ app.on('second-instance', () => {
   }
 });
 app.whenReady().then(() => {
+  Menu.setApplicationMenu(null);
   createWindow();
   createTray();
   refreshContainer();
