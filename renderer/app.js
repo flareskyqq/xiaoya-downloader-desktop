@@ -62,19 +62,22 @@ function renderProgress() {
 }
 
 async function loadDir(p) {
-  currentPath = p;
-  selected.clear();
   $('browseError').textContent = '';
   try {
     const r = await window.api.listDir(p);
     if (r.containerStatus) state.containerStatus = r.containerStatus;
     browseItems = r.items || [];
+    currentPath = p;
+    selected.clear();
     renderBreadcrumb();
     renderBrowse();
   } catch (e) {
-    $('browseError').textContent = '读取目录失败：' + e.message;
-    browseItems = [];
-    renderBrowse();
+    const raw = String((e && e.message) || e);
+    if (/object not found/i.test(raw)) {
+      $('browseError').textContent = '小雅返回：该目录不存在或已失效（object not found）。可能是小雅搜索索引过期或该网盘源不可用，换一个搜索结果试试。';
+    } else {
+      $('browseError').textContent = '读取目录失败：' + raw.replace(/^Error invoking remote method '[^']+':\s*(Error:\s*)?/, '');
+    }
   }
 }
 function renderBreadcrumb() {
