@@ -132,6 +132,36 @@ async function getFile(relPath) {
   return apiPost('/api/fs/get', { path: '/' + relPath.replace(/^\/+/, ''), password: '', page: 1, per_page: 0, refresh: false });
 }
 
+async function searchXiaoya(keyword, type) {
+  let kw = String(keyword || '').trim().replace(/^-+/, '');
+  const len = [...kw].length;
+  if (len < 2) return { items: [], total: 0, message: '搜索关键词至少需要 2 个字符' };
+  if (len > 40) return { items: [], total: 0, message: '搜索关键词最长 40 个字符' };
+  const t = ['video', 'music', 'ebook'].includes(type) ? type : 'all';
+  const url = settings.baseUrl.replace(/\/$/, '') + '/search?box=' + encodeURIComponent(kw) + '&url=&type=' + encodeURIComponent(t);
+  const r = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0' } });
+  if (!r.ok) return { items: [], total: 0, message: '搜索请求失败：HTTP ' + r.status };
+  const html = await r.text();
+  if (/关键词太短|关键词太长|太短了|太长了/.test(html)) return { items: [], total: 0, message: '搜索关键词长度需在 2~40 个字符之间' };
+  const items = [];
+  const seen = new Set();
+  const re = /<a href=\/([^>]+)>([^<]+)<\/a>/g;
+  let m;
+  while ((m = re.exec(html))) {
+    let href = m[1].trim();
+    if (!href || href.startsWith('/')) continue;
+    if (/^(https?:|search\?|whatsnew|sou\?|soutv)/i.test(href)) continue;
+    href = href.split('#')[0];
+    let p;
+    try { p = decodeURIComponent(href); } catch (_) { p = href; }
+    p = p.replace(/\/+$/, '');
+    if (!p || seen.has(p)) continue;
+    seen.add(p);
+    items.push({ path: '/' + p, name: p.split('/').pop() || p });
+  }
+  return { items, total: items.length, message: '' };
+}
+
 function keyOf(pathStr, name) { return pathStr + '/' + name; }
 let speedHistory = [];
 function updateSpeed() {
@@ -506,6 +536,7 @@ app.whenReady().then(() => {
     return getState();
   });
   ipcMain.handle('list-dir', async (_, p) => ({ items: await listDir(p), sign, containerStatus }));
+  ipcMain.handle('search-xiaoya', async (_, kw, type) => searchXiaoya(kw, type));
   ipcMain.handle('enqueue', async (_, p, names) => enqueue(p, names));
   ipcMain.handle('cancel-item', (_, key) => cancelItem(key));
   ipcMain.handle('clear-done', () => {

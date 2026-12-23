@@ -2,6 +2,10 @@ let state = null;
 let currentPath = '';
 let browseItems = [];
 let selected = new Set();
+let searchResults = [];
+let searchPage = 1;
+let searchPageSize = 50;
+let searchKeyword = '';
 
 const ICON_DONE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.6 4.4 4.4L19 7.4"/></svg>';
 const ICON_DOWNLOADING = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4.8v13.6"/><path d="m6.8 13.4 5.2 5.2 5.2-5.2"/></svg>';
@@ -115,16 +119,93 @@ function fillSettings() {
   $('setCloseAction').value = s.closeAction || 'tray';
 }
 
+function activateTab(name) {
+  document.querySelectorAll('.tab').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
+  document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
+  $('tab-' + name).classList.add('active');
+  if (name === 'settings') fillSettings();
+}
 document.querySelectorAll('.tab').forEach(btn => {
-  btn.onclick = () => {
-    document.querySelectorAll('.tab').forEach(b => b.classList.remove('active'));
-    document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
-    btn.classList.add('active');
-    $('tab-' + btn.dataset.tab).classList.add('active');
-    if (btn.dataset.tab === 'settings') fillSettings();
-    if (btn.dataset.tab === 'browse' && !browseItems.length) loadDir(currentPath);
-  };
+  btn.onclick = () => activateTab(btn.dataset.tab);
 });
+
+async function runSearch() {
+  const kw = $('searchInput').value.trim();
+  $('searchMsg').textContent = '';
+  const len = [...kw].length;
+  if (len < 2) { $('searchMsg').textContent = '搜索关键词至少需要 2 个字符'; return; }
+  if (len > 40) { $('searchMsg').textContent = '搜索关键词最长 40 个字符'; return; }
+  searchKeyword = kw;
+  $('searchRows').innerHTML = '<tr class="empty-row"><td colspan="4">正在搜索…</td></tr>';
+  $('btnSearch').disabled = true;
+  try {
+    const r = await window.api.searchXiaoya(kw, $('searchType').value);
+    searchResults = r.items || [];
+    searchPage = 1;
+    $('searchMsg').textContent = r.message || '';
+    $('searchCount').textContent = searchResults.length + ' 条结果';
+    renderSearch();
+  } catch (e) {
+    searchResults = [];
+    $('searchMsg').textContent = '搜索失败：' + (e.message || e);
+    $('searchCount').textContent = '0 条结果';
+    renderSearch();
+  } finally {
+    $('btnSearch').disabled = false;
+  }
+}
+function renderSearch() {
+  const total = searchResults.length;
+  const size = searchPageSize;
+  const pages = Math.max(1, Math.ceil(total / size));
+  if (searchPage > pages) searchPage = pages;
+  if (searchPage < 1) searchPage = 1;
+  const start = (searchPage - 1) * size;
+  const slice = searchResults.slice(start, start + size);
+  const html = slice.map((it, i) => {
+    const p = it.path || '';
+    const parent = p.replace(/^\/+/, '').split('/').slice(0, -1).join('/');
+    const name = it.name || p.split('/').pop() || p;
+    return `<tr>
+      <td class="ta-c search-idx">${start + i + 1}</td>
+      <td class="search-name" title="${esc(name)}">${esc(name)}</td>
+      <td class="search-path" title="${esc(p)}">${esc(p)}</td>
+      <td><div class="search-actions"><button class="btn-xs" data-open-dir="${esc(parent)}">打开目录</button><button class="btn-xs primary" data-add-dir="${esc(parent)}" data-add-name="${esc(name)}">加入下载</button></div></td>
+    </tr>`;
+  }).join('');
+  $('searchRows').innerHTML = html || '<tr class="empty-row"><td colspan="4">' + (searchKeyword ? '没有找到匹配的资源，换个关键词试试' : '输入关键词开始搜索') + '</td></tr>';
+  $('pgInfo').textContent = '共 ' + total + ' 条';
+  $('pgPage').textContent = searchPage + ' / ' + pages;
+  $('pgFirst').disabled = $('pgPrev').disabled = searchPage <= 1;
+  $('pgNext').disabled = $('pgLast').disabled = searchPage >= pages;
+  $('searchRows').querySelectorAll('[data-open-dir]').forEach(b => {
+    b.onclick = () => { loadDir(b.dataset.openDir); activateTab('browse'); };
+  });
+  $('searchRows').querySelectorAll('[data-add-dir]').forEach(b => {
+    b.onclick = async () => {
+      b.disabled = true;
+      const old = b.textContent;
+      b.textContent = '加入中…';
+      try {
+        const n = await window.api.enqueue(b.dataset.addDir, [b.dataset.addName]);
+        b.textContent = n > 0 ? '已加入 ' + n + ' 项' : '已在队列中';
+        setTimeout(() => { b.disabled = false; b.textContent = old; }, 1600);
+      } catch (e) {
+        b.disabled = false;
+        b.textContent = old;
+        alert('加入下载队列失败：' + (e.message || e));
+      }
+    };
+  });
+}
+
+$('btnSearch').onclick = runSearch;
+$('searchInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') runSearch(); });
+$('pgSize').onchange = () => { searchPageSize = parseInt($('pgSize').value, 10) || 50; searchPage = 1; renderSearch(); };
+$('pgFirst').onclick = () => { searchPage = 1; renderSearch(); };
+$('pgPrev').onclick = () => { searchPage--; renderSearch(); };
+$('pgNext').onclick = () => { searchPage++; renderSearch(); };
+$('pgLast').onclick = () => { searchPage = Math.max(1, Math.ceil(searchResults.length / searchPageSize)); renderSearch(); };
 
 $('btnStartContainer').onclick = async () => { await window.api.startContainer(); loadDir(currentPath); };
 $('btnStopContainer').onclick = () => window.api.stopContainer();

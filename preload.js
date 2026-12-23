@@ -7,6 +7,7 @@ contextBridge.exposeInMainWorld('api', {
   startContainer: () => ipcRenderer.invoke('start-container'),
   stopContainer: () => ipcRenderer.invoke('stop-container'),
   listDir: p => ipcRenderer.invoke('list-dir', p),
+  searchXiaoya: (kw, type) => ipcRenderer.invoke('search-xiaoya', kw, type),
   enqueue: (p, names) => ipcRenderer.invoke('enqueue', p, names),
   cancelItem: key => ipcRenderer.invoke('cancel-item', key),
   clearDone: () => ipcRenderer.invoke('clear-done'),
