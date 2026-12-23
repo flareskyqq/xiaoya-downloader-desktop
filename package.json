@@ -35,6 +35,9 @@
       "renderer/**/*",
       "package.json",
       "assets/**/*"
-    ]
+    ],
+    "portable": {
+      "unpackDirName": "XiaoyaDownloaderPortable"
+    }
   }
 }
