@@ -211,14 +211,18 @@ async function refreshAliyunToken(kind) {
     logLine('正在重启小雅容器以加载新 token…');
     stopEngine();
     await docker(['restart', settings.container], 60000);
-    await sleep(45000);
     token = '';
     tokenTime = 0;
-    await refreshContainer();
-    startEngine();
     const summary = `刷新成功：已更新 ${files.join('、')}，并已重启小雅`;
     logLine('授权完成：' + summary);
     setAuthStatus('success', '授权完成');
+    // 小雅启动后约需 45 秒加载存储驱动；后台等待后恢复下载，不阻塞界面返回
+    (async () => {
+      await sleep(45000);
+      try { await refreshContainer(); } catch (_) {}
+      if (!running) startEngine();
+      logLine('小雅已完成加载，下载引擎已恢复');
+    })();
     return { ok: true, message: summary, files };
   } catch (err) {
     const msg = String((err && err.message) || err);

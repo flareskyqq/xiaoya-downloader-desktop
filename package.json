@@ -32,6 +32,7 @@
     "files": [
       "main.js",
       "preload.js",
+      "preload-auth.js",
       "renderer/**/*",
       "package.json",
       "assets/**/*"
