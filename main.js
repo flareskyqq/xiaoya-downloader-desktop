@@ -120,19 +120,25 @@ let authWindow = null;
 let authBusy = false;
 function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
 
+function wslToWin(p) {
+  if (!p) return p;
+  const s = String(p).replace(/\\/g, '/');
+  const m = /^\/mnt\/([a-zA-Z])\/(.*)$/.exec(s);
+  if (m) return `${m[1].toUpperCase()}:/${m[2]}`;
+  return s;
+}
 async function getConfigDir() {
-  if (settings.configDir && fs.existsSync(settings.configDir)) return settings.configDir.replace(/\\/g, '/');
+  // 返回给 docker -v 使用的目录原样（可能是 WSL 路径 /mnt/d/... 或 Windows 路径）；
+  // 宿主机 Node 读写文件时需要用 wslToWin() 转成 Windows 路径。
+  // 每次都优先读取当前配置的小雅容器真实 /data 挂载，避免沿用过期的「小雅配置目录」设置。
   try {
     const out = await docker(['inspect', settings.container, '--format', '{{json .Mounts}}']);
     const mounts = JSON.parse(out);
-    const m = mounts.find(x => x.Destination === '/data');
-    if (m && m.Source) {
-      settings.configDir = m.Source.replace(/\\/g, '/');
-      saveSettings();
-      return settings.configDir;
-    }
+    const m = mounts.find(x => x.Destination === '/data' || x.Destination === '/data/');
+    if (m && m.Source) return m.Source.replace(/\\/g, '/');
   } catch (_) {}
-  throw new Error('无法确定小雅配置目录，请在设置里填写「小雅配置目录（/data 挂载目录）」');
+  if (settings.configDir && String(settings.configDir).trim()) return settings.configDir.replace(/\\/g, '/');
+  throw new Error(`无法确定小雅配置目录：容器「${settings.container}」未找到 /data 挂载，请在设置里填写「小雅配置目录（/data 挂载目录）」`);
 }
 
 async function refreshAliyunToken(kind) {
@@ -147,6 +153,11 @@ async function refreshAliyunToken(kind) {
   try {
     configDir = await getConfigDir();
     const kindName = kind === 'mytoken' ? 'Refresh Token（mytoken.txt）' : kind === 'opentoken' ? 'Open Token（myopentoken.txt）' : '夸克 Cookie（quark_cookie.txt）';
+    const verifyFile = kind === 'mytoken' ? 'mytoken.txt' : kind === 'opentoken' ? 'myopentoken.txt' : 'quark_cookie.txt';
+    const hostDir = wslToWin(configDir);
+    const targetPath = path.join(hostDir, verifyFile);
+    const fileSig = () => { try { const st = fs.statSync(targetPath); return st.mtimeMs + ':' + st.size; } catch (_) { return 'none'; } };
+    const beforeSig = fileSig();
     logLine(`开始扫码授权: ${kindName}，配置目录: ${configDir}`);
     await docker(['rm', '-f', 'xiaoya-auth']).catch(() => {});
     const script = kind === 'mytoken'
@@ -154,9 +165,12 @@ async function refreshAliyunToken(kind) {
       : kind === 'opentoken'
         ? ['/aliyunopentoken/aliyunopentoken.py', '--qrcode_mode=web', '--api_url=auth.xiaoya.pro']
         : ['/quark_cookie/quark_cookie.py', '--qrcode_mode=web'];
-    spawn('docker', ['run', '--rm', '--name', 'xiaoya-auth', '-p', '34256:34256',
+    let dockerErr = '';
+    const authProc = spawn('docker', ['run', '--rm', '--name', 'xiaoya-auth', '-p', '34256:34256',
       '-v', `${configDir}:/data`, '-e', 'LANG=C.UTF-8', 'ddsderek/xiaoya-glue:python', ...script],
-      { env: DOCKER_ENV, stdio: 'ignore' });
+      { env: DOCKER_ENV, stdio: ['ignore', 'ignore', 'pipe'] });
+    authProc.on('error', (e) => { dockerErr = String((e && e.message) || e); });
+    if (authProc.stderr) authProc.stderr.on('data', (d) => { dockerErr = (dockerErr + d.toString()).slice(-500); });
     let ready = false;
     for (let i = 0; i < 120; i++) {
       await sleep(500);
@@ -165,7 +179,7 @@ async function refreshAliyunToken(kind) {
         if (r.ok) { ready = true; break; }
       } catch (_) {}
     }
-    if (!ready) throw new Error('二维码服务启动超时（首次使用需要拉取镜像 ddsderek/xiaoya-glue:python，请检查网络或 Docker）');
+    if (!ready) throw new Error('二维码服务启动超时（首次使用需要拉取镜像 ddsderek/xiaoya-glue:python，请检查网络或 Docker）' + (dockerErr.trim() ? '：' + dockerErr.trim().slice(-300) : ''));
     authWindow = new BrowserWindow({
       width: 440, height: 600, parent: mainWindow || undefined, modal: !!mainWindow, resizable: false,
       title: '扫码授权', backgroundColor: '#ffffff', autoHideMenuBar: true,
@@ -190,6 +204,16 @@ async function refreshAliyunToken(kind) {
     if (result !== 'success') {
       throw new Error(result === 'canceled' ? '已取消扫码' : result === 'failure' ? '扫码失败，请重试' : '等待扫码超时（3 分钟）');
     }
+    // 校验宿主机配置目录里的目标文件确实被更新了（防止挂载路径不对却显示“成功”）
+    let verified = false;
+    for (let i = 0; i < 24; i++) {
+      if (fileSig() !== beforeSig) { verified = true; break; }
+      await sleep(250);
+    }
+    if (!verified) {
+      throw new Error(`扫码成功，但配置目录里没有收到 ${verifyFile} 的更新：${configDir}${hostDir && hostDir !== configDir ? '（宿主机路径 ' + hostDir + '）' : ''}。请检查设置里的「小雅 Docker 容器名」是否对应正在运行的小雅容器，以及该容器的 /data 实际挂载目录。`);
+    }
+    logLine(`已确认 ${verifyFile} 已写入: ${targetPath}`);
     setAuthStatus('success', '扫码成功，正在更新配置…');
     let files = [];
     if (kind === 'mytoken') {
@@ -257,6 +281,7 @@ async function checkTokenHealth() {
   const h = { mytoken: 'ok', opentoken: 'ok', quark: 'ok', checkedAt: Date.now() };
   let dir = '';
   try { dir = await getConfigDir(); } catch (_) { dir = settings.configDir || ''; }
+  dir = wslToWin(dir);
   if (!dir || !fs.existsSync(dir)) {
     tokenHealth = { mytoken: 'unknown', opentoken: 'unknown', quark: 'unknown', checkedAt: Date.now() };
     broadcast();
