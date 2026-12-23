@@ -210,14 +210,18 @@ async function refreshAliyunToken(kind) {
     }
     logLine('正在重启小雅容器以加载新 token…');
     stopEngine();
-    await docker(['restart', settings.container], 60000);
     token = '';
     tokenTime = 0;
-    const summary = `刷新成功：已更新 ${files.join('、')}，并已重启小雅`;
+    // 不等待 docker restart 返回：发出重启命令后立即返回成功，重启与加载在后台完成
+    const restartPromise = docker(['restart', settings.container], 120000).catch((e) => {
+      logLine('重启小雅失败: ' + String((e && e.message) || e));
+    });
+    const summary = `刷新成功：已更新 ${files.join('、')}，正在重启小雅`;
     logLine('授权完成：' + summary);
     setAuthStatus('success', '授权完成');
-    // 小雅启动后约需 45 秒加载存储驱动；后台等待后恢复下载，不阻塞界面返回
     (async () => {
+      await restartPromise;
+      logLine('小雅已重启，等待存储加载（约 45 秒）…');
       await sleep(45000);
       try { await refreshContainer(); } catch (_) {}
       if (!running) startEngine();
