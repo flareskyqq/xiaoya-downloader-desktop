@@ -150,22 +150,21 @@ async function refreshAliyunToken(kind) {
   };
   try {
     configDir = await getConfigDir();
-    const kindName = kind === 'mytoken' ? 'Refresh Token（mytoken.txt）' : kind === 'opentoken' ? 'Open Token（myopentoken.txt）' : '夸克 Cookie（quark_cookie.txt）';
-    const verifyFile = kind === 'mytoken' ? 'mytoken.txt' : kind === 'opentoken' ? 'myopentoken.txt' : 'quark_cookie.txt';
     const hostDir = wslToWin(configDir);
-    const targetPath = path.join(hostDir, verifyFile);
-    const fileSig = () => { try { const st = fs.statSync(targetPath); return st.mtimeMs + ':' + st.size; } catch (_) { return 'none'; } };
-    const beforeSig = fileSig();
-    logLine(`开始扫码授权: ${kindName}，配置目录: ${configDir}`);
+    const kindName = kind === 'mytoken' ? 'Refresh Token（mytoken.txt）' : kind === 'opentoken' ? 'Open Token（myopentoken.txt）' : '夸克 Cookie（quark_cookie.txt）';
+    logLine(`开始扫码授权: ${kindName}，配置目录: ${configDir}${hostDir !== configDir ? '（宿主机路径: ' + hostDir + '）' : ''}`);
     await docker(['rm', '-f', 'xiaoya-auth']).catch(() => {});
+    await docker(['volume', 'rm', 'xiaoya_auth_tmp']).catch(() => {});
+    const rawDocker = async (args, timeout = 20000) => (await execFileAsync('docker', args, { env: DOCKER_ENV, timeout, maxBuffer: 16 * 1024 * 1024 })).stdout;
     const script = kind === 'mytoken'
       ? ['/aliyuntoken/aliyuntoken.py', '--qrcode_mode=web', '--api_url=base']
       : kind === 'opentoken'
         ? ['/aliyunopentoken/aliyunopentoken.py', '--qrcode_mode=web', '--api_url=auth.xiaoya.pro']
         : ['/quark_cookie/quark_cookie.py', '--qrcode_mode=web'];
     let dockerErr = '';
+    // 授权容器使用独立的命名卷 /data，不再依赖 docker -v 的宿主路径映射（WSL 路径 /mnt/d 与 Windows 路径不一致时会挂到别处）
     const authProc = spawn('docker', ['run', '--rm', '--name', 'xiaoya-auth', '-p', '34256:34256',
-      '-v', `${configDir}:/data`, '-e', 'LANG=C.UTF-8', 'ddsderek/xiaoya-glue:python', ...script],
+      '-v', 'xiaoya_auth_tmp:/data', '-e', 'LANG=C.UTF-8', 'ddsderek/xiaoya-glue:python', ...script],
       { env: DOCKER_ENV, stdio: ['ignore', 'ignore', 'pipe'] });
     authProc.on('error', (e) => { dockerErr = String((e && e.message) || e); });
     if (authProc.stderr) authProc.stderr.on('data', (d) => { dockerErr = (dockerErr + d.toString()).slice(-500); });
@@ -178,6 +177,11 @@ async function refreshAliyunToken(kind) {
       } catch (_) {}
     }
     if (!ready) throw new Error('二维码服务启动超时（首次使用需要拉取镜像 ddsderek/xiaoya-glue:python，请检查网络或 Docker）' + (dockerErr.trim() ? '：' + dockerErr.trim().slice(-300) : ''));
+    // 把现有的 token 文件放进授权容器的 /data，供脚本读取
+    for (const f of ['mytoken.txt', 'myopentoken.txt', 'opentoken_url.txt', 'quark_cookie.txt', 'temp_transfer_folder_id.txt', 'folder_type.txt']) {
+      const p = path.join(hostDir, f);
+      if (fs.existsSync(p)) { try { await rawDocker(['cp', p, 'xiaoya-auth:/data/' + f], 15000); } catch (_) {} }
+    }
     authWindow = new BrowserWindow({
       width: 440, height: 600, parent: mainWindow || undefined, modal: !!mainWindow, resizable: false,
       title: '扫码授权', backgroundColor: '#ffffff', autoHideMenuBar: true,
@@ -202,35 +206,51 @@ async function refreshAliyunToken(kind) {
     if (result !== 'success') {
       throw new Error(result === 'canceled' ? '已取消扫码' : result === 'failure' ? '扫码失败，请重试' : '等待扫码超时（3 分钟）');
     }
-    // 校验宿主机配置目录里的目标文件确实被更新了（防止挂载路径不对却显示“成功”）
-    let verified = false;
-    for (let i = 0; i < 24; i++) {
-      if (fileSig() !== beforeSig) { verified = true; break; }
-      await sleep(250);
-    }
-    if (!verified) {
-      throw new Error(`扫码成功，但配置目录里没有收到 ${verifyFile} 的更新：${configDir}${hostDir && hostDir !== configDir ? '（宿主机路径 ' + hostDir + '）' : ''}。请检查设置里的「小雅 Docker 容器名」是否对应正在运行的小雅容器，以及该容器的 /data 实际挂载目录。`);
-    }
-    logLine(`已确认 ${verifyFile} 已写入: ${targetPath}`);
     setAuthStatus('success', '扫码成功，正在更新配置…');
+    const catIn = async (p) => (await rawDocker(['exec', 'xiaoya-auth', 'cat', p], 15000)).toString('utf8');
+    const writeHost = (name, content) => {
+      const p = path.join(hostDir, name);
+      fs.mkdirSync(path.dirname(p), { recursive: true });
+      const text = content.endsWith('\n') ? content : content + '\n';
+      fs.writeFileSync(p, text, 'utf8');
+      if (fs.readFileSync(p, 'utf8').trim() !== content.trim()) throw new Error('写入校验失败: ' + p);
+      return p;
+    };
     let files = [];
     if (kind === 'mytoken') {
       files = ['mytoken.txt', 'temp_transfer_folder_id.txt', 'folder_type.txt'];
-      logLine('Refresh Token 已更新，正在重建「小雅转存文件夹」并更新目录 ID…');
-      const out = await docker(['run', '--rm', '-v', `${configDir}:/data`, '-e', 'LANG=C.UTF-8',
-        'ddsderek/xiaoya-glue:python', '/get_folder_id/get_folder_id.py', '--data_path=/data', '--drive_mode=r'], 180000);
-      const line = out.split(/\r?\n/).filter(l => l.includes('folder id')).pop() || '完成';
-      logLine('转存目录已更新: ' + line);
-      setAuthStatus('success', '已更新 Refresh Token 和转存目录，正在重启小雅（约 45 秒）…');
+      const tok = (await catIn('/data/mytoken.txt')).trim();
+      if (!tok) throw new Error('授权容器里没有生成 mytoken.txt');
+      writeHost('mytoken.txt', tok);
+      logLine('mytoken.txt 已写入配置目录，正在重建「小雅转存文件夹」并更新目录 ID…');
+      setAuthStatus('success', '已获取 Refresh Token，正在重建小雅转存文件夹…');
+      await rawDocker(['exec', 'xiaoya-auth', '/usr/local/bin/python3', '/get_folder_id/get_folder_id.py', '--data_path=/data', '--drive_mode=r'], 180000);
+      const tok2 = (await catIn('/data/mytoken.txt')).trim() || tok;
+      let folderId = ''; try { folderId = (await catIn('/data/temp_transfer_folder_id.txt')).trim(); } catch (_) {}
+      let folderType = 'r'; try { folderType = (await catIn('/data/folder_type.txt')).trim() || 'r'; } catch (_) {}
+      writeHost('mytoken.txt', tok2);
+      if (folderId) writeHost('temp_transfer_folder_id.txt', folderId);
+      writeHost('folder_type.txt', folderType);
+      logLine('转存目录已更新: ' + (folderId || '完成'));
+      setAuthStatus('success', '已更新 Refresh Token 和转存目录，正在重启小雅…');
     } else if (kind === 'opentoken') {
       files = ['myopentoken.txt', 'opentoken_url.txt'];
+      const a = (await catIn('/data/myopentoken.txt')).trim();
+      if (!a) throw new Error('授权容器里没有生成 myopentoken.txt');
+      let b = ''; try { b = (await catIn('/data/opentoken_url.txt')).trim(); } catch (_) {}
+      writeHost('myopentoken.txt', a);
+      if (b) writeHost('opentoken_url.txt', b);
       logLine('Open Token 已更新（myopentoken.txt）');
-      setAuthStatus('success', 'Open Token 已更新，正在重启小雅（约 45 秒）…');
+      setAuthStatus('success', 'Open Token 已更新，正在重启小雅…');
     } else {
       files = ['quark_cookie.txt'];
+      const c = (await catIn('/data/quark_cookie.txt')).trim();
+      if (!c) throw new Error('授权容器里没有生成 quark_cookie.txt');
+      writeHost('quark_cookie.txt', c);
       logLine('夸克 Cookie 已更新（quark_cookie.txt）');
-      setAuthStatus('success', '夸克 Cookie 已更新，正在重启小雅（约 45 秒）…');
+      setAuthStatus('success', '夸克 Cookie 已更新，正在重启小雅…');
     }
+    logLine(`已确认 ${files.join('、')} 已写入: ${hostDir}`);
     logLine('正在重启小雅容器以加载新 token…');
     stopEngine();
     token = '';
@@ -259,6 +279,7 @@ async function refreshAliyunToken(kind) {
     return { ok: false, message: msg };
   } finally {
     try { await docker(['rm', '-f', 'xiaoya-auth']); } catch (_) {}
+    try { await docker(['volume', 'rm', 'xiaoya_auth_tmp']); } catch (_) {}
     if (authWindow && !authWindow.isDestroyed()) { try { authWindow.close(); } catch (_) {} }
     authWindow = null;
     authBusy = false;
@@ -959,6 +980,26 @@ app.whenReady().then(() => {
     stopEngine();
     await docker(['stop', settings.container]);
     await refreshContainer();
+    return getState();
+  });
+  ipcMain.handle('restart-container', () => {
+    stopEngine();
+    logLine('正在重启小雅容器…');
+    (async () => {
+      try {
+        await docker(['restart', settings.container], 120000);
+        logLine('小雅已重启，等待存储加载（约 45 秒）…');
+        await sleep(45000);
+        token = '';
+        tokenTime = 0;
+        await refreshContainer();
+        await checkTokenHealth().catch(() => {});
+        if (!running) startEngine();
+        logLine('小雅重启完成，下载引擎已恢复');
+      } catch (e) {
+        logLine('重启小雅失败: ' + String((e && e.message) || e));
+      }
+    })();
     return getState();
   });
   ipcMain.handle('list-dir', async (_, p) => ({ items: await listDir(p), sign, containerStatus }));

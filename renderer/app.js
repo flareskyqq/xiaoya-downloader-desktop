@@ -49,6 +49,7 @@ function renderState(s) {
   $('containerBadge').className = 'badge ' + (cOk ? 'ok' : 'off');
   $('btnStartContainer').disabled = cOk;
   $('btnStopContainer').disabled = !cOk;
+  $('btnRestartContainer').disabled = !cOk;
   $('btnAdd').disabled = !cOk;
   const done = s.queue.filter(x => x.status === 'done').length;
   const dl = s.queue.filter(x => x.status === 'downloading').length;
@@ -375,6 +376,7 @@ setInterval(() => {
 
 $('btnStartContainer').onclick = async () => { await window.api.startContainer(); loadDir(currentPath); };
 $('btnStopContainer').onclick = () => window.api.stopContainer();
+$('btnRestartContainer').onclick = () => { window.api.restartContainer(); };
 $('btnOpenDir').onclick = () => window.api.openDownloadDir();
 $('btnRefresh').onclick = () => loadDir(currentPath);
 $('chkAll').onchange = () => {
