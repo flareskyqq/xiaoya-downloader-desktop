@@ -63,12 +63,22 @@ function renderState(s) {
   $('btnResumeAll').style.display = canResume ? '' : 'none';
   renderProgress();
 }
+let queueTab = 'active';
 function renderProgress() {
   // 未完成的永远排在前面，已完成的排到最后（各自保持原有相对顺序）
   const sorted = state.queue.map((it, i) => ({ it, i }))
     .sort((a, b) => ((a.it.status === 'done' ? 1 : 0) - (b.it.status === 'done' ? 1 : 0)) || (a.i - b.i))
     .map(x => x.it);
-  const rows = sorted.map(it => {
+  const counts = { active: 0, done: 0, all: sorted.length };
+  for (const it of state.queue) { if (it.status === 'done') counts.done++; else counts.active++; }
+  document.querySelectorAll('.queue-tab').forEach(t => {
+    t.classList.toggle('active', t.dataset.qtab === queueTab);
+    const c = t.querySelector('.qtab-count');
+    if (c) c.textContent = counts[t.dataset.qtab] ?? 0;
+  });
+  const filtered = queueTab === 'active' ? sorted.filter(it => it.status !== 'done')
+    : queueTab === 'done' ? sorted.filter(it => it.status === 'done') : sorted;
+  const rows = filtered.map(it => {
     const pct = it.status === 'done' ? 100 : (it.size > 0 ? Math.min(100, it.done / it.size * 100) : 0);
     const statusText = it.status === 'paused' ? '已暂停'
       : it.status === 'queued' ? (state.running ? '排队中' : '已暂停')
@@ -95,7 +105,9 @@ function renderProgress() {
       <td class="cell-action">${actionHtml}</td>
     </tr>`;
   }).join('');
-  $('progressRows').innerHTML = rows || '<tr class="empty-row"><td colspan="7">队列为空，去「浏览目录」勾选文件加入下载队列</td></tr>';
+  const emptyText = queueTab === 'active' ? '暂无进行中的任务'
+    : queueTab === 'done' ? '暂无已完成的任务' : '队列为空，去「浏览目录」勾选文件加入下载队列';
+  $('progressRows').innerHTML = rows || `<tr class="empty-row"><td colspan="7">${emptyText}</td></tr>`;
   $('progressRows').querySelectorAll('[data-pause]').forEach(b => {
     b.onclick = () => window.api.pauseItem(b.dataset.pause);
   });
@@ -447,3 +459,7 @@ window.api.onState(renderState);
   renderState(s);
   loadDir('');
 })();
+
+document.querySelectorAll('.queue-tab').forEach(t => {
+  t.onclick = () => { queueTab = t.dataset.qtab; renderProgress(); };
+});
