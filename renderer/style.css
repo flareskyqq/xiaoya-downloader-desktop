@@ -198,3 +198,5 @@ th,td{text-align:left;vertical-align:middle}
 .auth-section h2{margin-bottom:6px}
 .auth-section .settings-hint{margin:0 0 12px}
 .auth-section .settings-actions{flex-wrap:wrap}
+.log-auto{display:inline-flex;align-items:center;gap:5px;font-size:12.5px;color:#64748b;cursor:pointer;user-select:none;margin-right:4px}
+.log-auto input{accent-color:#4f46e5;width:14px;height:14px;cursor:pointer}

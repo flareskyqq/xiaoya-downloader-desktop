@@ -792,6 +792,9 @@ app.whenReady().then(() => {
   ipcMain.handle('open-download-dir', () => shell.openPath(settings.downloadDir));
   ipcMain.handle('open-external', (_, url) => shell.openExternal(url));
   ipcMain.handle('get-log', (_, n) => getLogTail(n || 300));
+  ipcMain.handle('clear-log', () => {
+    try { fs.writeFileSync(LOG_FILE, '', 'utf8'); return true; } catch (_) { return false; }
+  });
   ipcMain.handle('open-log-file', () => {
     if (fs.existsSync(LOG_FILE)) return shell.openPath(LOG_FILE);
     return '日志文件还不存在';

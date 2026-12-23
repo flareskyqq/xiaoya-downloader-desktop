@@ -16,6 +16,7 @@ contextBridge.exposeInMainWorld('api', {
   openDownloadDir: () => ipcRenderer.invoke('open-download-dir'),
   openExternal: url => ipcRenderer.invoke('open-external', url),
   getLog: n => ipcRenderer.invoke('get-log', n),
+  clearLog: () => ipcRenderer.invoke('clear-log'),
   openLogFile: () => ipcRenderer.invoke('open-log-file'),
   refreshAliyunToken: kind => ipcRenderer.invoke('refresh-aliyun-token', kind),
   onState: cb => ipcRenderer.on('state', (_, s) => cb(s)),

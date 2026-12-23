@@ -230,6 +230,7 @@ $('pgNext').onclick = () => { searchPage++; renderSearch(); };
 $('pgLast').onclick = () => { searchPage = Math.max(1, Math.ceil(searchResults.length / searchPageSize)); renderSearch(); };
 
 let logLoading = false;
+let lastLogText = null;
 async function loadLog() {
   if (logLoading) return;
   logLoading = true;
@@ -237,9 +238,16 @@ async function loadLog() {
     const text = await window.api.getLog(300);
     const view = $('logView');
     const lines = text ? text.split('\n') : [];
-    view.textContent = text || '暂无日志';
-    $('logCount').textContent = lines.length + ' 行';
-    view.scrollTop = view.scrollHeight;
+    const changed = text !== lastLogText;
+    lastLogText = text;
+    if (changed) {
+      view.textContent = text || '暂无日志';
+      $('logCount').textContent = lines.length + ' 行';
+    }
+    if ($('chkAutoScroll').checked) {
+      const card = view.closest('.log-card');
+      if (card) card.scrollTop = card.scrollHeight;
+    }
   } catch (e) {
     $('logView').textContent = '读取日志失败：' + (e.message || e);
   } finally {
@@ -247,6 +255,16 @@ async function loadLog() {
   }
 }
 $('btnLogRefresh').onclick = loadLog;
+$('btnLogClear').onclick = async () => {
+  if (!confirm('确定清空日志吗？当前显示的记录会被清空，之后的新记录会从头开始写入。')) return;
+  try {
+    await window.api.clearLog();
+    lastLogText = null;
+    await loadLog();
+  } catch (e) {
+    alert('清空日志失败：' + (e.message || e));
+  }
+};
 $('btnLogOpen').onclick = () => window.api.openLogFile();
 setInterval(() => {
   if (document.querySelector('.tab.active') && document.querySelector('.tab.active').dataset.tab === 'logs') loadLog();
