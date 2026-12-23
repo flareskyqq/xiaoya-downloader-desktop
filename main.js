@@ -390,6 +390,39 @@ function resumeItem(key) {
   broadcast();
   if (!running) startEngine(); else pump();
 }
+async function redownloadItem(key) {
+  const item = queue.find(x => x.key === key);
+  if (!item || item.status === 'done') return;
+  item.status = 'paused';
+  if (activeItem && activeItem.key === key) {
+    activeControllers.forEach(c => { try { c.abort(); } catch (_) {} });
+    for (let i = 0; i < 100 && activeItem && activeItem.key === key; i++) await sleep(100);
+  }
+  const idx = queue.indexOf(item);
+  if (idx < 0) return;
+  const local = localPath(item);
+  try { fs.rmSync(local + '.tmp', { force: true }); } catch (_) {}
+  try { fs.rmSync(local + '.tmp.parts.json', { force: true }); } catch (_) {}
+  item.status = 'queued';
+  item.done = 0;
+  item.error = '';
+  queue.splice(idx, 1);
+  queue.push(item);
+  logLine(`重新下载: ${key}（已删除已下载部分并重新加入队列）`);
+  saveQueue();
+  broadcast();
+  if (!running) startEngine(); else pump();
+}
+function deleteItem(key) {
+  const idx = queue.findIndex(x => x.key === key);
+  if (idx < 0) return;
+  const item = queue[idx];
+  if (item.status !== 'done') return;
+  queue.splice(idx, 1);
+  logLine(`删除已完成任务记录: ${key}`);
+  saveQueue();
+  broadcast();
+}
 function localPath(item) {
   const parts = item.path.split('/').filter(Boolean);
   const leaf = parts.length ? parts[parts.length - 1] : '';
@@ -810,6 +843,8 @@ app.whenReady().then(() => {
   ipcMain.handle('resume-all', () => { resumeAll(); return getState(); });
   ipcMain.handle('pause-item', (_, key) => { pauseItem(key); return getState(); });
   ipcMain.handle('resume-item', (_, key) => { resumeItem(key); return getState(); });
+  ipcMain.handle('redownload-item', async (_, key) => { await redownloadItem(key); return getState(); });
+  ipcMain.handle('delete-item', (_, key) => { deleteItem(key); return getState(); });
   ipcMain.handle('start-container', async () => {
     await docker(['start', settings.container]);
     await new Promise(r => setTimeout(r, 4000));

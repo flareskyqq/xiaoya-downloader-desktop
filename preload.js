@@ -8,6 +8,8 @@ contextBridge.exposeInMainWorld('api', {
   resumeAll: () => ipcRenderer.invoke('resume-all'),
   pauseItem: key => ipcRenderer.invoke('pause-item', key),
   resumeItem: key => ipcRenderer.invoke('resume-item', key),
+  redownloadItem: key => ipcRenderer.invoke('redownload-item', key),
+  deleteItem: key => ipcRenderer.invoke('delete-item', key),
   startContainer: () => ipcRenderer.invoke('start-container'),
   stopContainer: () => ipcRenderer.invoke('stop-container'),
   listDir: p => ipcRenderer.invoke('list-dir', p),

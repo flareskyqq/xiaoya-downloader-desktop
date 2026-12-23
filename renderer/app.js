@@ -39,21 +39,10 @@ function renderState(s) {
   const paused = !s.running && (anyPaused || anyQueued);
   $('summary').textContent = `队列 ${s.queue.length} 项 · 已完成 ${done} · 下载中 ${dl}` + (dl > 0 ? ` · ${fmt(s.speed)}/s` : '') + (paused ? ' · 已暂停' : '');
   $('progressTitle').textContent = `${s.queue.length} 个任务`;
-  const toggle = $('btnToggleAll');
-  if (dl > 0 || (s.running && anyQueued)) {
-    toggle.style.display = '';
-    toggle.dataset.action = 'pause';
-    toggle.className = 'btn btn-stop';
-    $('btnToggleAllText').textContent = '暂停全部';
-  } else if (anyPaused || (!s.running && anyQueued)) {
-    toggle.style.display = '';
-    toggle.dataset.action = 'resume';
-    toggle.className = 'btn btn-add';
-    $('btnToggleAllText').textContent = '开始全部';
-  } else {
-    toggle.style.display = 'none';
-    toggle.dataset.action = '';
-  }
+  const canPause = dl > 0 || anyQueued;
+  const canResume = anyPaused || (!s.running && anyQueued);
+  $('btnPauseAll').style.display = canPause ? '' : 'none';
+  $('btnResumeAll').style.display = canResume ? '' : 'none';
   renderProgress();
 }
 function renderProgress() {
@@ -74,7 +63,7 @@ function renderProgress() {
         : `<button class="btn-xs" data-pause="${esc(it.key)}">暂停</button>`;
       actionHtml = `<div class="search-actions">${toggleBtn}<button class="btn-cancel" data-cancel="${esc(it.key)}">取消</button></div>`;
     }
-    return `<tr class="${rowCls}">
+    return `<tr class="${rowCls}" data-key="${esc(it.key)}">
       <td><span class="pill ${pillCls}">${icon}<span>${statusText}</span></span>${errHtml}</td>
       <td class="cell-dir" title="${esc(it.path)}">${esc(it.path)}</td>
       <td class="cell-file" title="${esc(it.name)}">${esc(it.name)}</td>
@@ -91,7 +80,7 @@ function renderProgress() {
   $('progressRows').querySelectorAll('[data-resume]').forEach(b => {
     b.onclick = () => window.api.resumeItem(b.dataset.resume);
   });
-  $('progressRows').querySelectorAll('[data-cancel]').forEach(b => {
+$('progressRows').querySelectorAll('[data-cancel]').forEach(b => {
     b.onclick = () => {
       const key = b.dataset.cancel;
       const it = state.queue.find(x => x.key === key);
@@ -100,6 +89,64 @@ function renderProgress() {
     };
   });
 }
+
+function hideCtxMenu() {
+  const m = $('ctxMenu');
+  if (m) m.style.display = 'none';
+}
+function showCtxMenu(x, y, key) {
+  const it = state && state.queue.find(q => q.key === key);
+  if (!it) return;
+  const menu = $('ctxMenu');
+  let html = '';
+  if (it.status === 'done') {
+    html += '<div class="ctx-item danger" data-act="delete">删除</div>';
+  } else {
+    const effPaused = it.status === 'paused' || (it.status === 'queued' && !state.running);
+    html += effPaused
+      ? '<div class="ctx-item" data-act="resume">开始</div>'
+      : '<div class="ctx-item" data-act="pause">暂停</div>';
+    html += '<div class="ctx-item" data-act="cancel">取消</div>';
+    html += '<div class="ctx-item" data-act="redownload">重新下载</div>';
+  }
+  menu.innerHTML = html;
+  menu.style.display = 'block';
+  const w = 150, h = menu.offsetHeight || 140;
+  menu.style.left = Math.max(4, Math.min(x, window.innerWidth - w - 4)) + 'px';
+  menu.style.top = Math.max(4, Math.min(y, window.innerHeight - h - 4)) + 'px';
+  menu.querySelectorAll('[data-act]').forEach(el => {
+    el.onclick = (ev) => { ev.stopPropagation(); doCtxAction(el.dataset.act, key); };
+  });
+}
+async function doCtxAction(act, key) {
+  const it = state && state.queue.find(q => q.key === key);
+  const nm = it ? it.name : key;
+  hideCtxMenu();
+  if (act === 'pause') { window.api.pauseItem(key); return; }
+  if (act === 'resume') { window.api.resumeItem(key); return; }
+  if (act === 'cancel') {
+    if (confirm(`确定要取消任务「${nm}」吗？\n已下载的临时文件会被删除，进度不会保留。`)) window.api.cancelItem(key);
+    return;
+  }
+  if (act === 'redownload') {
+    if (confirm(`确定要重新下载「${nm}」吗？\n已下载的部分会被删除，然后重新加入队列。`)) window.api.redownloadItem(key);
+    return;
+  }
+  if (act === 'delete') {
+    if (confirm(`确定要删除已完成任务「${nm}」吗？\n仅从队列移除记录，本地已下载的文件会保留。`)) window.api.deleteItem(key);
+    return;
+  }
+}
+$('progressRows').addEventListener('contextmenu', (e) => {
+  const tr = e.target.closest('tr[data-key]');
+  if (!tr) return;
+  e.preventDefault();
+  showCtxMenu(e.clientX, e.clientY, tr.dataset.key);
+});
+document.addEventListener('click', hideCtxMenu);
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') hideCtxMenu(); });
+document.addEventListener('scroll', hideCtxMenu, true);
+window.addEventListener('resize', hideCtxMenu);
 
 async function loadDir(p) {
   $('browseError').textContent = '';
@@ -311,11 +358,8 @@ $('btnAdd').onclick = async () => {
   alert('已将 ' + n + ' 个文件加入下载队列');
 };
 $('btnClearDone').onclick = () => window.api.clearDone();
-$('btnToggleAll').onclick = async () => {
-  const act = $('btnToggleAll').dataset.action;
-  if (act === 'pause') await window.api.pauseAll();
-  else if (act === 'resume') await window.api.resumeAll();
-};
+$('btnPauseAll').onclick = () => window.api.pauseAll();
+$('btnResumeAll').onclick = () => window.api.resumeAll();
 $('btnChooseDir').onclick = async () => {
   const d = await window.api.chooseDir();
   if (d) $('setDownloadDir').value = d;
