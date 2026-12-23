@@ -1,0 +1,28 @@
+{
+  "name": "xiaoya-downloader-desktop",
+  "version": "1.0.0",
+  "description": "小雅 Alist 桌面下载器（Electron）",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win nsis",
+    "dist:portable": "electron-builder --win portable"
+  },
+  "devDependencies": {
+    "electron": "^35.0.0",
+    "electron-builder": "^26.0.0"
+  },
+  "build": {
+    "appId": "com.xiaoya.downloader.desktop",
+    "productName": "小雅下载器",
+    "win": {
+      "target": ["nsis", "portable"]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true
+    },
+    "files": ["main.js", "preload.js", "renderer/**/*", "package.json"]
+  }
+}

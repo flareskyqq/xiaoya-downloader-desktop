@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>小雅下载器</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <b class="logo">小雅下载器</b>
+    <span class="badge" id="containerBadge">小雅: 检测中</span>
+    <button id="btnStartContainer" class="small">启动小雅</button>
+    <button id="btnStopContainer" class="small danger">停止小雅</button>
+    <span class="sep"></span>
+    <span class="badge ok" id="engineBadge">下载器: 随程序自动运行</span>
+    <span class="spacer"></span>
+    <button id="btnOpenDir" class="small">打开下载目录</button>
+  </header>
+
+  <nav class="nav">
+    <button data-tab="browse" class="tab active">浏览目录</button>
+    <button data-tab="progress" class="tab">下载进度</button>
+    <button data-tab="settings" class="tab">设置</button>
+    <span class="spacer"></span>
+    <span id="summary" class="summary"></span>
+  </nav>
+
+  <main>
+    <section id="tab-browse" class="page active">
+      <div class="bar">
+        <div id="breadcrumb" class="breadcrumb"></div>
+        <button id="btnRefresh" class="small">刷新</button>
+        <button id="btnAdd" class="primary">加入下载队列</button>
+      </div>
+      <div id="browseError" class="error"></div>
+      <table>
+        <thead><tr><th style="width:36px"><input type="checkbox" id="chkAll"></th><th>名称</th><th style="width:120px">大小</th></tr></thead>
+        <tbody id="browseRows"></tbody>
+      </table>
+    </section>
+
+    <section id="tab-progress" class="page">
+      <div class="bar">
+        <span id="progressTitle">下载队列</span>
+        <span class="spacer"></span>
+        <button id="btnClearDone" class="small">清空已完成</button>
+      </div>
+      <table>
+        <thead><tr><th style="width:80px">状态</th><th>目录</th><th>文件</th><th style="width:180px">进度</th><th style="width:160px">大小</th><th style="width:100px">速度</th><th style="width:70px">操作</th></tr></thead>
+        <tbody id="progressRows"></tbody>
+      </table>
+    </section>
+
+    <section id="tab-settings" class="page">
+      <div class="card">
+        <h3>设置</h3>
+        <label>下载线程数（1~8，推荐 4；太高会被阿里云盘 403 限流）
+          <input type="number" id="setThreads" min="1" max="8">
+        </label>
+        <label>本地下载目录
+          <div class="row"><input type="text" id="setDownloadDir"><button id="btnChooseDir" class="small">选择…</button></div>
+        </label>
+        <label>小雅地址
+          <input type="text" id="setBaseUrl">
+        </label>
+        <div class="row">
+          <label style="flex:1">小雅账号<input type="text" id="setUser"></label>
+          <label style="flex:1">密码<input type="text" id="setPass"></label>
+        </div>
+        <label>小雅 Docker 容器名
+          <input type="text" id="setContainer">
+        </label>
+        <button id="btnSaveSettings" class="primary">保存设置</button>
+        <p class="hint">保存后如下载器正在运行会自动重启；当前正在下载的文件会从头开始。</p>
+      </div>
+    </section>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>
