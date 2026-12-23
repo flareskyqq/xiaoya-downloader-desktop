@@ -408,10 +408,11 @@ async function pump() {
 }
 
 function createWindow() {
+  const appIcon = path.join(__dirname, 'assets', 'icon.png');
   mainWindow = new BrowserWindow({
     width: 1160, height: 800, minWidth: 900, minHeight: 600,
     title: '小雅下载器', backgroundColor: '#fafafa',
-    autoHideMenuBar: true,
+    autoHideMenuBar: true, icon: appIcon,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true },
   });
   mainWindow.removeMenu();
@@ -445,7 +446,10 @@ function createWindow() {
 
 async function createTray() {
   let icon;
-  try { icon = await app.getFileIcon(process.execPath); } catch (_) {}
+  try { icon = nativeImage.createFromPath(path.join(__dirname, 'assets', 'icon.png')); } catch (_) {}
+  if (!icon || icon.isEmpty()) {
+    try { icon = await app.getFileIcon(process.execPath); } catch (_) {}
+  }
   try {
     tray = new Tray(icon && !icon.isEmpty() ? icon : nativeImage.createEmpty());
   } catch (err) {
