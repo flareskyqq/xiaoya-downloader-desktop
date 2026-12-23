@@ -126,7 +126,7 @@
         <div class="settings-actions"><button id="btnSaveSettings" class="btn primary"><span>保存设置</span></button><p class="settings-hint">仅当修改线程数或下载目录时才会重启下载引擎；支持断点续传，重启不会丢失已下载的分片。</p></div>
         <div class="auth-section">
           <h2>阿里云盘账号授权</h2>
-          <p class="settings-hint">换号或 token 过期时使用：点击按钮，用阿里云盘 App 扫描弹出的二维码，程序会自动更新对应 token 文件并重启小雅（约需 1 分钟，期间下载会暂停）。</p>
+          <p class="settings-hint">换号或 token 过期时使用：点击按钮，用阿里云盘 App 扫描弹出的二维码，程序会自动更新对应 token 文件并重启小雅（约需 1 分钟，期间下载会暂停）。<b>换号时 Refresh Token 和 Open Token 两个都要刷新，并且用同一个阿里云盘账号扫码</b>，只换一个会账号不匹配、小雅转存报 ForbiddenNoPermission.File。</p>
           <div class="settings-actions">
             <button id="btnAuthMytoken" class="btn btn-refresh"><span>刷新 Refresh Token（扫码）</span></button>
             <button id="btnAuthOpentoken" class="btn btn-refresh"><span>刷新 Open Token（扫码）</span></button>

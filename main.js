@@ -138,6 +138,11 @@ async function refreshAliyunToken(kind) {
   if (authBusy) return { ok: false, message: '正在授权中，请先完成当前扫码窗口' };
   authBusy = true;
   let configDir = '';
+  const setAuthStatus = (state, message) => {
+    try {
+      if (authWindow && !authWindow.isDestroyed()) authWindow.webContents.send('auth-status', { state, message });
+    } catch (_) {}
+  };
   try {
     configDir = await getConfigDir();
     logLine(`开始扫码授权: ${kind === 'mytoken' ? 'Refresh Token（mytoken.txt）' : 'Open Token（myopentoken.txt）'}，配置目录: ${configDir}`);
@@ -181,14 +186,17 @@ async function refreshAliyunToken(kind) {
     if (result !== 'success') {
       throw new Error(result === 'canceled' ? '已取消扫码' : result === 'failure' ? '扫码失败，请重试' : '等待扫码超时（3 分钟）');
     }
+    setAuthStatus('success', '扫码成功，正在更新配置…');
     if (kind === 'mytoken') {
       logLine('Refresh Token 已更新，正在重建「小雅转存文件夹」并更新目录 ID…');
       const out = await docker(['run', '--rm', '-v', `${configDir}:/data`, '-e', 'LANG=C.UTF-8',
         'ddsderek/xiaoya-glue:python', '/get_folder_id/get_folder_id.py', '--data_path=/data', '--drive_mode=r'], 180000);
       const line = out.split(/\r?\n/).filter(l => l.includes('folder id')).pop() || '完成';
       logLine('转存目录已更新: ' + line);
+      setAuthStatus('success', '已更新 Refresh Token 和转存目录，正在重启小雅（约 45 秒）…');
     } else {
       logLine('Open Token 已更新（myopentoken.txt）');
+      setAuthStatus('success', 'Open Token 已更新，正在重启小雅（约 45 秒）…');
     }
     logLine('正在重启小雅容器以加载新 token…');
     stopEngine();
@@ -199,10 +207,12 @@ async function refreshAliyunToken(kind) {
     await refreshContainer();
     startEngine();
     logLine('授权完成，小雅已重启');
+    setAuthStatus('success', '授权完成');
     return { ok: true, message: '授权成功，配置已更新并重启小雅' };
   } catch (err) {
     const msg = String((err && err.message) || err);
     logLine('授权失败: ' + msg);
+    setAuthStatus('failure', msg);
     return { ok: false, message: msg };
   } finally {
     try { await docker(['rm', '-f', 'xiaoya-auth']); } catch (_) {}
@@ -784,6 +794,7 @@ app.on('second-instance', () => {
 });
 app.whenReady().then(() => {
   Menu.setApplicationMenu(null);
+  docker(['rm', '-f', 'xiaoya-auth']).catch(() => {});
   createWindow();
   createTray();
   logLine(`应用启动（下载目录: ${settings.downloadDir}，线程: ${settings.threads}）`);
