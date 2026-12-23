@@ -20,8 +20,6 @@ function renderState(s) {
   const cOk = s.containerStatus === 'running';
   $('containerBadge').textContent = '小雅: ' + (cOk ? '运行中' : s.containerStatus === 'missing' ? '未找到容器' : '已停止');
   $('containerBadge').className = 'badge ' + (cOk ? 'ok' : 'off');
-  $('engineBadge').textContent = '下载器: 随程序自动运行';
-  $('engineBadge').className = 'badge ok';
   $('btnStartContainer').disabled = cOk;
   $('btnStopContainer').disabled = !cOk;
   $('btnAdd').disabled = !cOk;

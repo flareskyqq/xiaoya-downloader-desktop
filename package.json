@@ -16,16 +16,24 @@
     "appId": "com.xiaoya.downloader.desktop",
     "productName": "小雅下载器",
     "win": {
-      "target": ["nsis", "portable"],
-      "icon": "build/electron.ico"
+      "target": [
+        "nsis",
+        "portable"
+      ],
+      "icon": "build/app.ico"
     },
     "nsis": {
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
-      "installerIcon": "build/electron.ico",
-      "uninstallerIcon": "build/electron.ico"
+      "installerIcon": "build/app.ico",
+      "uninstallerIcon": "build/app.ico"
     },
-    "files": ["main.js", "preload.js", "renderer/**/*", "package.json"]
+    "files": [
+      "main.js",
+      "preload.js",
+      "renderer/**/*",
+      "package.json"
+    ]
   }
 }

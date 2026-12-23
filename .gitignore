@@ -3,3 +3,7 @@ dist/
 *.log
 .tmp*
 .DS_Store
+
+icon-candidates/
+theme-candidates/
+build-*.log
