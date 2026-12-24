@@ -144,10 +144,16 @@ function getDoubanDb() {
     rating REAL DEFAULT 0,
     votes INTEGER DEFAULT 0,
     genres TEXT,
+    intro TEXT DEFAULT '',
     url TEXT,
     notfound INTEGER DEFAULT 0,
     updated_at INTEGER
   )`);
+  // 老库兼容：之前没有 intro 列，自动补上
+  try {
+    const cols = db.prepare('PRAGMA table_info(douban_cache)').all().map(r => r.name);
+    if (!cols.includes('intro')) db.exec("ALTER TABLE douban_cache ADD COLUMN intro TEXT DEFAULT ''");
+  } catch (_) {}
   doubanDb = db;
   return db;
 }
@@ -167,6 +173,7 @@ function doubanRowToInfo(row) {
     id: row.subject_id, title: row.title, year: row.year,
     rating: row.rating || 0, votes: row.votes || 0,
     genres: row.genres ? String(row.genres).split('/').filter(Boolean) : [],
+    intro: row.intro || '',
     url: row.url, updatedAt: row.updated_at,
   };
 }
@@ -257,16 +264,17 @@ async function doubanQuery(name) {
       const m = await doubanFetchJson('https://m.douban.com/rexxar/api/v2/movie/' + best.id, 'https://m.douban.com/');
       const rating = m && m.rating ? Number(m.rating.value || 0) : 0;
       const votes = m && m.rating ? Number(m.rating.count || 0) : 0;
+      const intro = String((m && m.intro) || '').trim();
       const info = {
         id: String(best.id), title: m.title || best.title || name, year: String(m.year || best.year || ''),
-        rating, votes, genres: Array.isArray(m.genres) ? m.genres : [],
+        rating, votes, genres: Array.isArray(m.genres) ? m.genres : [], intro,
         url: 'https://movie.douban.com/subject/' + best.id + '/',
       };
-      db.prepare(`INSERT INTO douban_cache (key, query_name, subject_id, title, year, rating, votes, genres, url, notfound, updated_at)
-        VALUES (?,?,?,?,?,?,?,?,?,0,?)
+      db.prepare(`INSERT INTO douban_cache (key, query_name, subject_id, title, year, rating, votes, genres, intro, url, notfound, updated_at)
+        VALUES (?,?,?,?,?,?,?,?,?,?,0,?)
         ON CONFLICT(key) DO UPDATE SET query_name=excluded.query_name, subject_id=excluded.subject_id, title=excluded.title,
-        year=excluded.year, rating=excluded.rating, votes=excluded.votes, genres=excluded.genres, url=excluded.url, notfound=0, updated_at=excluded.updated_at`)
-        .run(key, String(name), info.id, info.title, info.year, info.rating, info.votes, info.genres.join('/'), info.url, now);
+        year=excluded.year, rating=excluded.rating, votes=excluded.votes, genres=excluded.genres, intro=excluded.intro, url=excluded.url, notfound=0, updated_at=excluded.updated_at`)
+        .run(key, String(name), info.id, info.title, info.year, info.rating, info.votes, info.genres.join('/'), info.intro, info.url, now);
       logLine(`豆瓣查询: ${name} → ${info.title}（${info.year || '?'}）★${info.rating || '暂无评分'} ${info.votes}人评分`);
       return { ok: true, info: { ...info, updatedAt: now } };
     } else {

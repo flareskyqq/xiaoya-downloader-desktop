@@ -237,9 +237,49 @@ function doubanCellHtml(it) {
   }
   if (info.year) parts.push(`<span class="douban-meta">${esc(String(info.year))}</span>`);
   if (info.genres && info.genres.length) parts.push(`<span class="douban-meta">${esc(info.genres.slice(0, 3).join('/'))}</span>`);
-  return `<span class="douban-wrap" role="link" tabindex="0" data-douban-url="${esc(info.url)}" title="点击打开豆瓣页面：${esc(info.title || '')}">${parts.join(' ')}</span>`;
+  const wrap = `<span class="douban-wrap" role="link" tabindex="0" data-douban-url="${esc(info.url)}" data-douban-name="${esc(it.name)}">${parts.join(' ')}</span>`;
+  const needIntro = !info.intro;
+  return wrap + (needIntro ? ` <button class="btn-xs douban-btn" data-douban="${esc(it.name)}">补全简介</button>` : '');
+}
+function buildDoubanTipHtml(name) {
+  const info = doubanInfo[name];
+  if (!info || info.notfound) return '';
+  const rating = (info.votes > 0 && info.rating > 0)
+    ? `★ ${Number(info.rating).toFixed(1)} · ${Number(info.votes).toLocaleString()}人评`
+    : '暂无评分';
+  const metaParts = [];
+  if (info.year) metaParts.push(String(info.year));
+  if (info.genres && info.genres.length) metaParts.push(info.genres.join('/'));
+  const intro = info.intro ? esc(info.intro) : '暂无剧情简介（旧缓存记录，可点旁边「补全简介」重新抓取）';
+  return `<div class="dt-title">${esc(info.title || name)}${info.year ? '（' + esc(String(info.year)) + '）' : ''}</div>`
+    + `<div class="dt-meta">${rating}${metaParts.length ? ' <span class="dt-meta-sub">· ' + esc(metaParts.join(' · ')) + '</span>' : ''}</div>`
+    + `<div class="dt-intro">${intro}</div>`
+    + `<div class="dt-hint">点击信息可在浏览器打开豆瓣页面</div>`;
+}
+function positionDoubanTip(ev) {
+  const tip = $('doubanTip');
+  if (!tip || tip.style.display === 'none') return;
+  const pad = 12, w = tip.offsetWidth, h = tip.offsetHeight;
+  let x = ev.clientX + 16, y = ev.clientY + 16;
+  if (x + w > window.innerWidth - pad) x = Math.max(pad, ev.clientX - w - 16);
+  if (y + h > window.innerHeight - pad) y = Math.max(pad, ev.clientY - h - 16);
+  tip.style.left = x + 'px';
+  tip.style.top = y + 'px';
+}
+function showDoubanTip(el, ev) {
+  const html = buildDoubanTipHtml(el.dataset.doubanName);
+  if (!html) return;
+  const tip = $('doubanTip');
+  tip.innerHTML = html;
+  tip.style.display = 'block';
+  positionDoubanTip(ev);
+}
+function hideDoubanTip() {
+  const tip = $('doubanTip');
+  if (tip) tip.style.display = 'none';
 }
 function renderBrowse() {
+  hideDoubanTip();
   const rows = browseItems.map(it => {
     const cls = it.isDir ? 'dirlink' : 'filelink';
     const icon = it.isDir ? ICON_FOLDER : '';
@@ -273,7 +313,10 @@ function renderBrowse() {
     };
   });
   $('browseRows').querySelectorAll('[data-douban-url]').forEach(a => {
-    a.onclick = (e) => { e.preventDefault(); e.stopPropagation(); window.api.openExternal(a.dataset.doubanUrl); };
+    a.onclick = (e) => { e.preventDefault(); e.stopPropagation(); hideDoubanTip(); window.api.openExternal(a.dataset.doubanUrl); };
+    a.onmouseenter = (e) => showDoubanTip(a, e);
+    a.onmousemove = (e) => positionDoubanTip(e);
+    a.onmouseleave = hideDoubanTip;
   });
   $('chkAll').checked = false;
 }
