@@ -201,23 +201,55 @@ async function doubanFetchJson(url, referer) {
   if (!r.ok) throw new Error('豆瓣接口 HTTP ' + r.status);
   return await r.json();
 }
+function doubanTitleScore(nt, key) {
+  if (!nt || !key) return 0;
+  let score = (nt === key) ? 100 : doubanSim(nt, key) * 70;
+  if (nt.includes(key) || key.includes(nt)) score = Math.max(score, 70);
+  return score;
+}
+async function doubanMsearch(term) {
+  // suggest 接口查不到部分条目（如「中东铁路」），兜底用移动版搜索页（服务端渲染 HTML）
+  try {
+    const r = await fetch('https://m.douban.com/search/?query=' + encodeURIComponent(term), {
+      headers: { 'User-Agent': DOUBAN_UA, 'Referer': 'https://m.douban.com/' },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!r.ok) return [];
+    const html = await r.text();
+    const out = [];
+    const re = /<a href="\/movie\/subject\/(\d+)\/"[^>]*>[\s\S]*?<span class="subject-title">([\s\S]*?)<\/span>/g;
+    let m;
+    while ((m = re.exec(html))) out.push({ id: m[1], title: m[2].replace(/<[^>]+>/g, '').trim() });
+    return out;
+  } catch (_) { return []; }
+}
 async function doubanQuery(name) {
   const key = normalizeDoubanName(name);
   if (!key) return { ok: false, message: '目录名无法匹配豆瓣' };
   try {
-    let cands = [];
+    let best = null, bestScore = 0;
     for (const term of [key, String(name).trim()]) {
       const list = await doubanFetchJson('https://movie.douban.com/j/subject_suggest?q=' + encodeURIComponent(term), 'https://movie.douban.com/');
-      if (Array.isArray(list) && list.length) { cands = list; break; }
+      if (!Array.isArray(list)) continue;
+      for (const c of list) {
+        const nt = normalizeDoubanName(c.title || c.sub_title || '');
+        const score = doubanTitleScore(nt, key);
+        if (score >= 40 && score > bestScore) { bestScore = score; best = c; }
+        if (score >= 100) break;
+      }
+      if (best) break;
     }
-    let best = null, bestScore = 0;
-    for (const c of cands) {
-      const nt = normalizeDoubanName(c.title || c.sub_title || '');
-      if (!nt) continue;
-      let score = (nt === key) ? 100 : doubanSim(nt, key) * 70;
-      if (nt.includes(key) || key.includes(nt)) score = Math.max(score, 70);
-      if (score >= 40 && score > bestScore) { bestScore = score; best = c; }
-      if (score >= 100) break;
+    if (!best) {
+      for (const term of [key, String(name).trim()]) {
+        const list = await doubanMsearch(term);
+        for (const c of list) {
+          const nt = normalizeDoubanName(c.title || '');
+          const score = doubanTitleScore(nt, key);
+          if (score >= 40 && score > bestScore) { bestScore = score; best = c; }
+          if (score >= 100) break;
+        }
+        if (best) break;
+      }
     }
     const db = getDoubanDb();
     const now = Date.now();
