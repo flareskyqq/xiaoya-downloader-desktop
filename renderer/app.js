@@ -193,6 +193,15 @@ async function loadDir(p) {
     selected.clear();
     renderBreadcrumb();
     renderBrowse();
+    const names = browseItems.filter(x => x.isDir).map(x => x.name);
+    if (names.length) {
+      window.api.doubanCacheGet(names).then(map => {
+        if (currentPath !== p) return;
+        let changed = false;
+        for (const [nm, info] of Object.entries(map || {})) { if (info) { doubanInfo[nm] = info; changed = true; } }
+        if (changed) renderBrowse();
+      }).catch(() => {});
+    }
   } catch (e) {
     const raw = String((e && e.message) || e);
     if (/object not found/i.test(raw)) {
@@ -213,6 +222,23 @@ function renderBreadcrumb() {
     a.onclick = () => loadDir(a.dataset.path);
   });
 }
+let doubanInfo = {};
+function doubanCellHtml(it) {
+  if (!it.isDir) return '';
+  const info = doubanInfo[it.name];
+  if (!info) return `<button class="btn-xs douban-btn" data-douban="${esc(it.name)}">豆瓣查询</button>`;
+  if (info.notfound) return `<span class="douban-none">豆瓣未匹配到条目</span> <button class="btn-xs douban-btn" data-douban="${esc(it.name)}">重查</button>`;
+  const parts = [];
+  if (info.votes > 0 && info.rating > 0) {
+    parts.push(`<span class="douban-rating">★ ${Number(info.rating).toFixed(1)}</span>`);
+    parts.push(`<span class="douban-meta">${Number(info.votes).toLocaleString()}人评</span>`);
+  } else {
+    parts.push(`<span class="douban-meta">暂无评分</span>`);
+  }
+  if (info.year) parts.push(`<span class="douban-meta">${esc(String(info.year))}</span>`);
+  if (info.genres && info.genres.length) parts.push(`<span class="douban-meta">${esc(info.genres.slice(0, 3).join('/'))}</span>`);
+  return `<span class="douban-wrap" role="link" tabindex="0" data-douban-url="${esc(info.url)}" title="点击打开豆瓣页面：${esc(info.title || '')}">${parts.join(' ')}</span>`;
+}
 function renderBrowse() {
   const rows = browseItems.map(it => {
     const cls = it.isDir ? 'dirlink' : 'filelink';
@@ -220,15 +246,34 @@ function renderBrowse() {
     return `<tr>
       <td class="ta-c"><input type="checkbox" class="chk" data-name="${esc(it.name)}" ${selected.has(it.name) ? 'checked' : ''}></td>
       <td><span class="${cls}" data-dir="${esc(it.path)}">${icon}<span>${esc(it.name)}</span></span></td>
+      <td class="douban-cell">${doubanCellHtml(it)}</td>
       <td class="ta-r num">${it.isDir ? '-' : fmt(it.size)}</td>
     </tr>`;
   }).join('');
-  $('browseRows').innerHTML = rows || '<tr class="empty-row"><td colspan="3">空目录</td></tr>';
+  $('browseRows').innerHTML = rows || '<tr class="empty-row"><td colspan="4">空目录</td></tr>';
   $('browseRows').querySelectorAll('input[type=checkbox]').forEach(cb => {
     cb.onchange = () => { cb.checked ? selected.add(cb.dataset.name) : selected.delete(cb.dataset.name); };
   });
   $('browseRows').querySelectorAll('[data-dir]').forEach(el => {
     el.onclick = () => loadDir(el.dataset.dir);
+  });
+  $('browseRows').querySelectorAll('[data-douban]').forEach(b => {
+    b.onclick = async (e) => {
+      e.stopPropagation();
+      const nm = b.dataset.douban;
+      b.disabled = true;
+      b.textContent = '查询中…';
+      try {
+        const r = await window.api.doubanQuery(nm);
+        if (r && r.ok) { doubanInfo[nm] = r.info; renderBrowse(); }
+        else { b.disabled = false; b.textContent = '查询失败，重试'; b.title = (r && r.message) || ''; }
+      } catch (err) {
+        b.disabled = false; b.textContent = '查询失败，重试'; b.title = String((err && err.message) || err);
+      }
+    };
+  });
+  $('browseRows').querySelectorAll('[data-douban-url]').forEach(a => {
+    a.onclick = (e) => { e.preventDefault(); e.stopPropagation(); window.api.openExternal(a.dataset.doubanUrl); };
   });
   $('chkAll').checked = false;
 }

@@ -22,6 +22,8 @@ contextBridge.exposeInMainWorld('api', {
   chooseDir: () => ipcRenderer.invoke('choose-dir'),
   openDownloadDir: () => ipcRenderer.invoke('open-download-dir'),
   openExternal: url => ipcRenderer.invoke('open-external', url),
+  doubanCacheGet: names => ipcRenderer.invoke('douban-cache-get', names),
+  doubanQuery: name => ipcRenderer.invoke('douban-query', name),
   getLog: n => ipcRenderer.invoke('get-log', n),
   clearLog: () => ipcRenderer.invoke('clear-log'),
   openLogFile: () => ipcRenderer.invoke('open-log-file'),

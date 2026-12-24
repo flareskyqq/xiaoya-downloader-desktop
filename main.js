@@ -129,6 +129,129 @@ function wslToWin(p) {
   if (m) return `${m[1].toUpperCase()}:/${m[2]}`;
   return s;
 }
+const DOUBAN_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36';
+let doubanDb = null;
+function getDoubanDb() {
+  if (doubanDb) return doubanDb;
+  const { DatabaseSync } = require('node:sqlite');
+  const db = new DatabaseSync(path.join(app.getPath('userData'), 'douban-cache.db'));
+  db.exec(`CREATE TABLE IF NOT EXISTS douban_cache (
+    key TEXT PRIMARY KEY,
+    query_name TEXT,
+    subject_id TEXT,
+    title TEXT,
+    year TEXT,
+    rating REAL DEFAULT 0,
+    votes INTEGER DEFAULT 0,
+    genres TEXT,
+    url TEXT,
+    notfound INTEGER DEFAULT 0,
+    updated_at INTEGER
+  )`);
+  doubanDb = db;
+  return db;
+}
+function normalizeDoubanName(s) {
+  return String(s || '')
+    .replace(/\[[^\]]*\]|【[^】]*】|\([^)]*\)|（[^）]*）/g, '')
+    .replace(/[《》「」<>〈〉]/g, '')
+    .replace(/[._\-—:：·,，!！?？'"“”‘’]/g, '')
+    .replace(/4k|1080p|2160p|720p|hdr|remux|bluray|web-dl|bdrip|中字|中文字幕|国语|粤语|双语|全集|合集|完结|高清|超清|蓝光|修复版?|导演剪辑版?|加长版?/gi, '')
+    .replace(/\s+/g, '')
+    .trim();
+}
+function doubanRowToInfo(row) {
+  if (!row) return null;
+  if (row.notfound) return { notfound: true, updatedAt: row.updated_at };
+  return {
+    id: row.subject_id, title: row.title, year: row.year,
+    rating: row.rating || 0, votes: row.votes || 0,
+    genres: row.genres ? String(row.genres).split('/').filter(Boolean) : [],
+    url: row.url, updatedAt: row.updated_at,
+  };
+}
+function doubanCacheGetMany(names) {
+  const out = {};
+  try {
+    const db = getDoubanDb();
+    const stmt = db.prepare('SELECT * FROM douban_cache WHERE key = ?');
+    for (const name of names || []) {
+      const key = normalizeDoubanName(name);
+      if (!key) continue;
+      try { const row = stmt.get(key); if (row) out[name] = doubanRowToInfo(row); } catch (_) {}
+    }
+  } catch (_) {}
+  return out;
+}
+function doubanSim(a, b) {
+  if (!a || !b) return 0;
+  if (a === b) return 1;
+  const big = (s) => { const m = new Map(); for (let i = 0; i < s.length - 1; i++) { const g = s.slice(i, i + 2); m.set(g, (m.get(g) || 0) + 1); } return m; };
+  const A = big(a), B = big(b);
+  let inter = 0, tot = 0;
+  for (const [g, na] of A) { tot += na; inter += Math.min(na, B.get(g) || 0); }
+  for (const [, nb] of B) tot += nb;
+  return tot ? (2 * inter) / tot : 0;
+}
+async function doubanFetchJson(url, referer) {
+  const r = await fetch(url, {
+    headers: { 'User-Agent': DOUBAN_UA, 'Referer': referer, 'Accept': 'application/json, text/plain, */*' },
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!r.ok) throw new Error('豆瓣接口 HTTP ' + r.status);
+  return await r.json();
+}
+async function doubanQuery(name) {
+  const key = normalizeDoubanName(name);
+  if (!key) return { ok: false, message: '目录名无法匹配豆瓣' };
+  try {
+    let cands = [];
+    for (const term of [key, String(name).trim()]) {
+      const list = await doubanFetchJson('https://movie.douban.com/j/subject_suggest?q=' + encodeURIComponent(term), 'https://movie.douban.com/');
+      if (Array.isArray(list) && list.length) { cands = list; break; }
+    }
+    let best = null, bestScore = 0;
+    for (const c of cands) {
+      const nt = normalizeDoubanName(c.title || c.sub_title || '');
+      if (!nt) continue;
+      let score = (nt === key) ? 100 : doubanSim(nt, key) * 70;
+      if (nt.includes(key) || key.includes(nt)) score = Math.max(score, 70);
+      if (score >= 40 && score > bestScore) { bestScore = score; best = c; }
+      if (score >= 100) break;
+    }
+    const db = getDoubanDb();
+    const now = Date.now();
+    if (best) {
+      const m = await doubanFetchJson('https://m.douban.com/rexxar/api/v2/movie/' + best.id, 'https://m.douban.com/');
+      const rating = m && m.rating ? Number(m.rating.value || 0) : 0;
+      const votes = m && m.rating ? Number(m.rating.count || 0) : 0;
+      const info = {
+        id: String(best.id), title: m.title || best.title || name, year: String(m.year || best.year || ''),
+        rating, votes, genres: Array.isArray(m.genres) ? m.genres : [],
+        url: 'https://movie.douban.com/subject/' + best.id + '/',
+      };
+      db.prepare(`INSERT INTO douban_cache (key, query_name, subject_id, title, year, rating, votes, genres, url, notfound, updated_at)
+        VALUES (?,?,?,?,?,?,?,?,?,0,?)
+        ON CONFLICT(key) DO UPDATE SET query_name=excluded.query_name, subject_id=excluded.subject_id, title=excluded.title,
+        year=excluded.year, rating=excluded.rating, votes=excluded.votes, genres=excluded.genres, url=excluded.url, notfound=0, updated_at=excluded.updated_at`)
+        .run(key, String(name), info.id, info.title, info.year, info.rating, info.votes, info.genres.join('/'), info.url, now);
+      logLine(`豆瓣查询: ${name} → ${info.title}（${info.year || '?'}）★${info.rating || '暂无评分'} ${info.votes}人评分`);
+      return { ok: true, info: { ...info, updatedAt: now } };
+    } else {
+      db.prepare(`INSERT INTO douban_cache (key, query_name, subject_id, title, year, rating, votes, genres, url, notfound, updated_at)
+        VALUES (?,?,?,?,?,0,0,?,?,1,?)
+        ON CONFLICT(key) DO UPDATE SET query_name=excluded.query_name, notfound=1, updated_at=excluded.updated_at`)
+        .run(key, String(name), '', '', '', '', '', now);
+      logLine(`豆瓣查询: ${name} → 未匹配到豆瓣条目`);
+      return { ok: true, info: { notfound: true, updatedAt: now } };
+    }
+  } catch (e) {
+    const msg = String((e && e.message) || e);
+    logLine(`豆瓣查询失败: ${name}: ${msg}`);
+    return { ok: false, message: msg };
+  }
+}
+
 async function getConfigDir() {
   // 返回给 docker -v 使用的目录原样（可能是 WSL 路径 /mnt/d/... 或 Windows 路径）；
   // 宿主机 Node 读写文件时需要用 wslToWin() 转成 Windows 路径。
@@ -1080,6 +1203,8 @@ app.whenReady().then(() => {
   });
   ipcMain.handle('open-download-dir', () => shell.openPath(settings.downloadDir));
   ipcMain.handle('open-external', (_, url) => shell.openExternal(url));
+  ipcMain.handle('douban-cache-get', (_, names) => doubanCacheGetMany(names));
+  ipcMain.handle('douban-query', (_, name) => doubanQuery(name));
   ipcMain.handle('get-log', (_, n) => getLogTail(n || 300));
   ipcMain.handle('clear-log', () => {
     try { fs.writeFileSync(LOG_FILE, '', 'utf8'); return true; } catch (_) { return false; }
