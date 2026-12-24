@@ -184,6 +184,7 @@ document.addEventListener('scroll', hideCtxMenu, true);
 window.addEventListener('resize', hideCtxMenu);
 
 async function loadDir(p) {
+  if (doubanBatchRunning) stopDoubanBatch();
   $('browseError').textContent = '';
   try {
     const r = await window.api.listDir(p);
@@ -238,8 +239,9 @@ function doubanCellHtml(it) {
   if (info.year) parts.push(`<span class="douban-meta">${esc(String(info.year))}</span>`);
   if (info.genres && info.genres.length) parts.push(`<span class="douban-meta">${esc(info.genres.slice(0, 3).join('/'))}</span>`);
   const wrap = `<span class="douban-wrap" role="link" tabindex="0" data-douban-url="${esc(info.url)}" data-douban-name="${esc(it.name)}">${parts.join(' ')}</span>`;
-  const needIntro = !info.intro;
-  return wrap + (needIntro ? ` <button class="btn-xs douban-btn" data-douban="${esc(it.name)}">补全简介</button>` : '');
+  const needMore = !info.intro || (!info.episodes && !info.duration);
+  const moreLabel = !info.intro ? '补全简介' : '补全信息';
+  return wrap + (needMore ? ` <button class="btn-xs douban-btn" data-douban="${esc(it.name)}">${moreLabel}</button>` : '');
 }
 function buildDoubanTipHtml(name) {
   const info = doubanInfo[name];
@@ -250,6 +252,8 @@ function buildDoubanTipHtml(name) {
   const metaParts = [];
   if (info.year) metaParts.push(String(info.year));
   if (info.genres && info.genres.length) metaParts.push(info.genres.join('/'));
+  if (info.episodes > 0) metaParts.push('共 ' + info.episodes + ' 集');
+  if (info.duration) metaParts.push(info.episodes > 1 ? info.duration + '/集' : info.duration);
   const intro = info.intro ? esc(info.intro) : '暂无剧情简介（旧缓存记录，可点旁边「补全简介」重新抓取）';
   return `<div class="dt-title">${esc(info.title || name)}${info.year ? '（' + esc(String(info.year)) + '）' : ''}</div>`
     + `<div class="dt-meta">${rating}${metaParts.length ? ' <span class="dt-meta-sub">· ' + esc(metaParts.join(' · ')) + '</span>' : ''}</div>`
@@ -466,6 +470,74 @@ setInterval(() => {
 $('btnStartContainer').onclick = async () => { await window.api.startContainer(); loadDir(currentPath); };
 $('btnStopContainer').onclick = () => window.api.stopContainer();
 $('btnRestartContainer').onclick = () => { window.api.restartContainer(); };
+let doubanBatchRunning = false;
+let doubanBatchCancel = false;
+let doubanBatchTimer = null;
+let doubanBatchWake = null;
+let doubanBatchPath = '';
+function setDoubanBatchBtn(running, cur, total, stopping) {
+  const b = $('btnDoubanAll'), t = $('btnDoubanAllText');
+  if (!b || !t) return;
+  if (running) {
+    b.className = 'btn btn-stop';
+    t.textContent = stopping ? '正在停止…' : '停止查询';
+    b.title = total ? `正在查询 ${cur}/${total}，点击「停止查询」可中止` : '点击停止';
+    b.disabled = !!stopping;
+  } else {
+    b.className = 'btn btn-refresh';
+    t.textContent = '豆瓣查询所有';
+    b.title = '依次查询当前目录下所有尚未查询的目录（每次间隔 10 秒）';
+    b.disabled = false;
+  }
+}
+function doubanBatchSleep(ms) {
+  return new Promise(res => {
+    doubanBatchWake = res;
+    doubanBatchTimer = setTimeout(() => { doubanBatchTimer = null; doubanBatchWake = null; res(); }, ms);
+  });
+}
+function stopDoubanBatch() {
+  if (!doubanBatchRunning) return;
+  doubanBatchCancel = true;
+  if (doubanBatchTimer) { clearTimeout(doubanBatchTimer); doubanBatchTimer = null; }
+  if (doubanBatchWake) { const w = doubanBatchWake; doubanBatchWake = null; w(); }
+  setDoubanBatchBtn(true, 0, 0, true);
+}
+async function toggleDoubanBatch() {
+  if (doubanBatchRunning) { stopDoubanBatch(); return; }
+  const pending = browseItems.filter(it => it.isDir).map(it => it.name).filter(nm => {
+    const info = doubanInfo[nm];
+    if (!info) return true;
+    if (info.notfound) return false;
+    return !info.intro || (!info.episodes && !info.duration); // 旧缓存缺简介/集数的也补一次
+  });
+  if (!pending.length) {
+    alert('当前目录没有需要查询的目录：都已经查询过（或没有子目录）。');
+    return;
+  }
+  doubanBatchRunning = true;
+  doubanBatchCancel = false;
+  doubanBatchPath = currentPath;
+  for (let i = 0; i < pending.length; i++) {
+    if (doubanBatchCancel || currentPath !== doubanBatchPath) break;
+    setDoubanBatchBtn(true, i + 1, pending.length, false);
+    try {
+      const r = await window.api.doubanQuery(pending[i]);
+      if (r && r.ok) { doubanInfo[pending[i]] = r.info; renderBrowse(); }
+    } catch (_) {}
+    if (doubanBatchCancel || currentPath !== doubanBatchPath) break;
+    if (i < pending.length - 1) {
+      await doubanBatchSleep(10000);
+    }
+  }
+  doubanBatchRunning = false;
+  doubanBatchCancel = false;
+  doubanBatchTimer = null;
+  doubanBatchWake = null;
+  setDoubanBatchBtn(false);
+  if (currentPath === doubanBatchPath) renderBrowse();
+}
+$('btnDoubanAll').onclick = toggleDoubanBatch;
 $('btnOpenDir').onclick = () => window.api.openDownloadDir();
 $('btnRefresh').onclick = () => loadDir(currentPath);
 $('chkAll').onchange = () => {

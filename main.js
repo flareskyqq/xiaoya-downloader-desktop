@@ -145,6 +145,8 @@ function getDoubanDb() {
     votes INTEGER DEFAULT 0,
     genres TEXT,
     intro TEXT DEFAULT '',
+    episodes_count INTEGER DEFAULT 0,
+    duration TEXT DEFAULT '',
     url TEXT,
     notfound INTEGER DEFAULT 0,
     updated_at INTEGER
@@ -153,6 +155,8 @@ function getDoubanDb() {
   try {
     const cols = db.prepare('PRAGMA table_info(douban_cache)').all().map(r => r.name);
     if (!cols.includes('intro')) db.exec("ALTER TABLE douban_cache ADD COLUMN intro TEXT DEFAULT ''");
+    if (!cols.includes('episodes_count')) db.exec("ALTER TABLE douban_cache ADD COLUMN episodes_count INTEGER DEFAULT 0");
+    if (!cols.includes('duration')) db.exec("ALTER TABLE douban_cache ADD COLUMN duration TEXT DEFAULT ''");
   } catch (_) {}
   doubanDb = db;
   return db;
@@ -174,6 +178,8 @@ function doubanRowToInfo(row) {
     rating: row.rating || 0, votes: row.votes || 0,
     genres: row.genres ? String(row.genres).split('/').filter(Boolean) : [],
     intro: row.intro || '',
+    episodes: row.episodes_count || 0,
+    duration: row.duration || '',
     url: row.url, updatedAt: row.updated_at,
   };
 }
@@ -265,16 +271,19 @@ async function doubanQuery(name) {
       const rating = m && m.rating ? Number(m.rating.value || 0) : 0;
       const votes = m && m.rating ? Number(m.rating.count || 0) : 0;
       const intro = String((m && m.intro) || '').trim();
+      const episodes = Number((m && m.episodes_count) || 0) || 0;
+      const duration = (Array.isArray(m && m.durations) && m.durations[0]) ? String(m.durations[0]) : '';
       const info = {
         id: String(best.id), title: m.title || best.title || name, year: String(m.year || best.year || ''),
-        rating, votes, genres: Array.isArray(m.genres) ? m.genres : [], intro,
+        rating, votes, genres: Array.isArray(m.genres) ? m.genres : [], intro, episodes, duration,
         url: 'https://movie.douban.com/subject/' + best.id + '/',
       };
-      db.prepare(`INSERT INTO douban_cache (key, query_name, subject_id, title, year, rating, votes, genres, intro, url, notfound, updated_at)
-        VALUES (?,?,?,?,?,?,?,?,?,?,0,?)
+      db.prepare(`INSERT INTO douban_cache (key, query_name, subject_id, title, year, rating, votes, genres, intro, episodes_count, duration, url, notfound, updated_at)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,0,?)
         ON CONFLICT(key) DO UPDATE SET query_name=excluded.query_name, subject_id=excluded.subject_id, title=excluded.title,
-        year=excluded.year, rating=excluded.rating, votes=excluded.votes, genres=excluded.genres, intro=excluded.intro, url=excluded.url, notfound=0, updated_at=excluded.updated_at`)
-        .run(key, String(name), info.id, info.title, info.year, info.rating, info.votes, info.genres.join('/'), info.intro, info.url, now);
+        year=excluded.year, rating=excluded.rating, votes=excluded.votes, genres=excluded.genres, intro=excluded.intro,
+        episodes_count=excluded.episodes_count, duration=excluded.duration, url=excluded.url, notfound=0, updated_at=excluded.updated_at`)
+        .run(key, String(name), info.id, info.title, info.year, info.rating, info.votes, info.genres.join('/'), info.intro, info.episodes, info.duration, info.url, now);
       logLine(`豆瓣查询: ${name} → ${info.title}（${info.year || '?'}）★${info.rating || '暂无评分'} ${info.votes}人评分`);
       return { ok: true, info: { ...info, updatedAt: now } };
     } else {
