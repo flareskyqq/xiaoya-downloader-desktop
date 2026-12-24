@@ -49,6 +49,7 @@ let engineGen = 0;
 let pumping = false;
 let retryTimer = null;
 let consecutiveFailures = 0;
+let lastContainerStartedAt = '';
 const LOG_FILE = path.join(app.getPath('userData'), 'download.log');
 
 function logLine(msg) {
@@ -287,12 +288,26 @@ async function refreshAliyunToken(kind) {
 }
 async function refreshContainer() {
   try {
-    containerStatus = await docker(['inspect', settings.container, '--format', '{{.State.Status}}']);
+    const info = await docker(['inspect', settings.container, '--format', '{{.State.Status}}|{{.State.StartedAt}}']);
+    const parts = info.split('|');
+    containerStatus = parts[0];
+    const startedAt = parts[1] || '';
     sign = containerStatus === 'running' ? await docker(['exec', settings.container, 'cat', '/index/md5']) : '';
     if (!/^[0-9a-f]{32}$/i.test(sign)) sign = '';
+    if (startedAt && lastContainerStartedAt && startedAt !== lastContainerStartedAt) {
+      // 小雅容器被重启：清零失败退避与登录缓存，等它加载完存储后立刻重试
+      consecutiveFailures = 0;
+      if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
+      token = '';
+      tokenTime = 0;
+      logLine('检测到小雅容器已重启，已清除失败退避，约 45 秒后立即重试…');
+      if (running) schedulePump(45000); else startEngine();
+    }
+    if (startedAt) lastContainerStartedAt = startedAt;
   } catch (_) {
     containerStatus = 'missing';
     sign = '';
+    lastContainerStartedAt = '';
   }
   broadcast();
 }
