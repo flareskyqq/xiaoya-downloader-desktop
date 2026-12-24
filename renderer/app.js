@@ -236,6 +236,7 @@ function renderBrowse() {
 function fillSettings() {
   const s = state.settings;
   $('setThreads').value = s.threads;
+  $('setAutoRestart').value = (s.autoRestartAfter === undefined ? 20 : s.autoRestartAfter);
   $('setDownloadDir').value = s.downloadDir;
   $('setBaseUrl').value = s.baseUrl;
   $('setUser').value = s.username;
@@ -402,6 +403,7 @@ $('btnChooseDir').onclick = async () => {
 $('btnSaveSettings').onclick = async () => {
   await window.api.saveSettings({
     threads: parseInt($('setThreads').value, 10) || 4,
+    autoRestartAfter: (() => { const v = parseInt($('setAutoRestart').value, 10); return Number.isFinite(v) ? Math.max(0, Math.min(999, v)) : 20; })(),
     downloadDir: $('setDownloadDir').value.trim(),
     baseUrl: $('setBaseUrl').value.trim(),
     username: $('setUser').value.trim(),

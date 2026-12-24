@@ -16,6 +16,7 @@ const DEFAULT_SETTINGS = {
   username: 'dav',
   password: 'guest_Api789',
   container: 'xiaoya-alist',
+  autoRestartAfter: 20,
 };
 
 let settings = loadJson(path.join(app.getPath('userData'), 'settings.json'), DEFAULT_SETTINGS);
@@ -50,6 +51,7 @@ let pumping = false;
 let retryTimer = null;
 let consecutiveFailures = 0;
 let lastContainerStartedAt = '';
+let failStreak = 0;
 const LOG_FILE = path.join(app.getPath('userData'), 'download.log');
 
 function logLine(msg) {
@@ -451,6 +453,7 @@ function startEngine() {
   if (running) return;
   engineGen++;
   consecutiveFailures = 0;
+  failStreak = 0;
   running = true;
   logLine('下载引擎启动');
   speedHistory = [];
@@ -482,6 +485,25 @@ function stopEngine() {
   }
   saveQueue();
   broadcast();
+}
+async function restartXiaoya(reason) {
+  logLine(`开始重启小雅容器${reason ? '（' + reason + '）' : ''}…`);
+  stopEngine();
+  try {
+    await docker(['restart', settings.container], 120000);
+    logLine('小雅已重启，等待存储加载（约 45 秒）…');
+    await sleep(45000);
+    token = '';
+    tokenTime = 0;
+    await refreshContainer();
+    await checkTokenHealth().catch(() => {});
+    if (!running) startEngine();
+    logLine('小雅重启完成，下载引擎已恢复');
+  } catch (e) {
+    logLine('重启小雅失败: ' + String((e && e.message) || e));
+    if (!running) startEngine();
+    throw e;
+  }
 }
 function pauseAll() {
   stopEngine();
@@ -539,6 +561,7 @@ async function redownloadItem(key) {
   item.status = 'queued';
   item.done = 0;
   item.error = '';
+  failStreak = 0;
   queue.splice(idx, 1);
   queue.push(item);
   logLine(`重新下载: ${key}（已删除已下载部分并重新加入队列）`);
@@ -765,6 +788,7 @@ async function downloadItem(item) {
         meta.part[ci] = len;
         saveJson(metaPath, meta);
         consecutiveFailures = 0;
+        failStreak = 0;
         logLine(`完成分片 ${ci + 1}/${totalChunks}: ${item.name}`);
       }
     };
@@ -799,9 +823,20 @@ async function downloadItem(item) {
     } catch (_) { item.done = 0; }
     item.error = String(err.message || err).slice(0, 200);
     consecutiveFailures++;
-    const delay = Math.min(120000, 5000 * Math.pow(2, consecutiveFailures - 1));
-    logLine(`下载失败: ${item.key}: ${item.error}（${Math.round(delay / 1000)} 秒后重试，连续第 ${consecutiveFailures} 次）`);
-    schedulePump(delay);
+    failStreak++;
+    const threshold = Math.max(0, Math.min(999, parseInt(settings.autoRestartAfter, 10) || 0));
+    let autoRestarting = false;
+    if (threshold > 0 && failStreak >= threshold && !authBusy) {
+      autoRestarting = true;
+      failStreak = 0;
+      logLine(`下载失败: ${item.key}: ${item.error}（连续失败已达设定阈值 ${threshold} 次，自动重启小雅后重试）`);
+      restartXiaoya(`连续失败 ${threshold} 次`).catch(() => {});
+    }
+    if (!autoRestarting) {
+      const delay = Math.min(120000, 5000 * Math.pow(2, consecutiveFailures - 1));
+      logLine(`下载失败: ${item.key}: ${item.error}（${Math.round(delay / 1000)} 秒后重试，连续第 ${consecutiveFailures} 次）`);
+      schedulePump(delay);
+    }
   } finally {
     activeControllers = [];
     if (activeItem === item) activeItem = null;
@@ -1030,6 +1065,7 @@ app.whenReady().then(() => {
     const oldDir = settings.downloadDir;
     settings = { ...settings, ...next };
     settings.threads = clampThreads(settings.threads);
+    settings.autoRestartAfter = Math.max(0, Math.min(999, parseInt(settings.autoRestartAfter, 10) || 0));
     saveSettings();
     if (running && (settings.threads !== oldThreads || settings.downloadDir !== oldDir)) {
       stopEngine();

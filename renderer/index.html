@@ -127,6 +127,7 @@
       <div class="settings-card">
         <h2>下载与连接</h2>
         <label class="field"><span class="field-label">下载线程数 <em>1~8，推荐 4；太高会被阿里云盘 403 限流</em></span><input type="number" id="setThreads" min="1" max="8"></label>
+        <label class="field"><span class="field-label">下载连续失败自动重启小雅 <em>连续失败达到这个次数就自动重启小雅并重试；填 0 关闭</em></span><input type="number" id="setAutoRestart" min="0" max="999"></label>
         <label class="field"><span class="field-label">本地下载目录</span><span class="input-row"><input type="text" id="setDownloadDir"><button id="btnChooseDir" class="btn btn-refresh"><span>选择…</span></button></span></label>
         <label class="field"><span class="field-label">小雅 Docker 容器名</span><input type="text" id="setContainer"></label>
         <label class="field"><span class="field-label">小雅地址</span><input type="text" id="setBaseUrl"></label>
