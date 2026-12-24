@@ -1,6 +1,8 @@
 let state = null;
 let currentPath = '';
 let browseItems = [];
+let browseHistory = [];
+let browseScroll = {};
 let selected = new Set();
 let searchResults = [];
 let searchPage = 1;
@@ -183,8 +185,37 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape') hideCtxMen
 document.addEventListener('scroll', hideCtxMenu, true);
 window.addEventListener('resize', hideCtxMenu);
 
-async function loadDir(p) {
+function getMainEl() { return document.querySelector('main'); }
+function updateBackBtn() {
+  const b = $('btnBack');
+  if (!b) return;
+  b.disabled = browseHistory.length === 0;
+  if (browseHistory.length) {
+    const prev = browseHistory[browseHistory.length - 1];
+    b.title = '返回上一个目录：' + (prev || '根目录') + '（Backspace / Alt+←）';
+  } else b.title = '没有可返回的上一个目录';
+}
+function goBack() {
+  if (!browseHistory.length) return;
+  const m = getMainEl();
+  if (m) browseScroll[currentPath] = m.scrollTop;
+  const target = browseHistory.pop();
+  updateBackBtn();
+  loadDir(target, { fromHistory: true });
+}
+async function loadDir(p, opts = {}) {
   if (doubanBatchRunning) stopDoubanBatch();
+  const mainEl = getMainEl();
+  if (mainEl && currentPath !== undefined && currentPath !== null) browseScroll[currentPath] = mainEl.scrollTop;
+  let pushedHistory = false;
+  if (p !== currentPath) {
+    if (!opts.fromHistory) {
+      browseHistory.push(currentPath);
+      if (browseHistory.length > 100) browseHistory.shift();
+      pushedHistory = true;
+    }
+    updateBackBtn();
+  }
   $('browseError').textContent = '';
   try {
     const r = await window.api.listDir(p);
@@ -194,16 +225,25 @@ async function loadDir(p) {
     selected.clear();
     renderBreadcrumb();
     renderBrowse();
+    const savedScroll = browseScroll[p];
+    const restoreScroll = () => {
+      if (currentPath !== p) return;
+      const m = getMainEl();
+      if (m) m.scrollTop = (typeof savedScroll === 'number') ? savedScroll : 0;
+    };
+    requestAnimationFrame(restoreScroll);
+    setTimeout(restoreScroll, 60);
     const names = browseItems.filter(x => x.isDir).map(x => x.name);
     if (names.length) {
       window.api.doubanCacheGet(names).then(map => {
         if (currentPath !== p) return;
         let changed = false;
         for (const [nm, info] of Object.entries(map || {})) { if (info) { doubanInfo[nm] = info; changed = true; } }
-        if (changed) renderBrowse();
+        if (changed) { renderBrowse(); restoreScroll(); }
       }).catch(() => {});
     }
   } catch (e) {
+    if (pushedHistory && browseHistory.length) { browseHistory.pop(); updateBackBtn(); }
     const raw = String((e && e.message) || e);
     if (/object not found/i.test(raw)) {
       $('browseError').textContent = '小雅返回：该目录不存在或已失效（object not found）。可能是小雅搜索索引过期或该网盘源不可用，换一个搜索结果试试。';
@@ -212,6 +252,7 @@ async function loadDir(p) {
     }
   }
 }
+
 function renderBreadcrumb() {
   const parts = currentPath.split('/').filter(Boolean);
   let html = '<a data-path="">根目录</a>';
@@ -338,11 +379,16 @@ function fillSettings() {
 }
 
 function activateTab(name) {
+  const prevTab = document.querySelector('.tab.active');
+  if (prevTab && prevTab.dataset.tab === 'browse' && name !== 'browse') {
+    const m = getMainEl(); if (m) browseScroll[currentPath] = m.scrollTop;
+  }
   document.querySelectorAll('.tab').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
   document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
   $('tab-' + name).classList.add('active');
   if (name === 'settings') fillSettings();
   if (name === 'logs') loadLog();
+  if (name === 'browse') setTimeout(() => { const m = getMainEl(); if (m) m.scrollTop = browseScroll[currentPath] || 0; }, 0);
 }
 document.querySelectorAll('.tab').forEach(btn => {
   btn.onclick = () => activateTab(btn.dataset.tab);
@@ -540,6 +586,17 @@ async function toggleDoubanBatch() {
 $('btnDoubanAll').onclick = toggleDoubanBatch;
 $('btnOpenDir').onclick = () => window.api.openDownloadDir();
 $('btnRefresh').onclick = () => loadDir(currentPath);
+$('btnBack').onclick = () => goBack();
+document.addEventListener('keydown', (e) => {
+  const t = e.target;
+  const tag = (t && t.tagName) ? t.tagName.toLowerCase() : '';
+  if (tag === 'input' || tag === 'textarea' || tag === 'select' || (t && t.isContentEditable)) return;
+  if (!(e.key === 'Backspace' || (e.altKey && e.key === 'ArrowLeft'))) return;
+  const activeTab = document.querySelector('.tab.active');
+  if (!activeTab || activeTab.dataset.tab !== 'browse') return;
+  e.preventDefault();
+  goBack();
+});
 $('chkAll').onchange = () => {
   selected.clear();
   if ($('chkAll').checked) browseItems.forEach(it => selected.add(it.name));

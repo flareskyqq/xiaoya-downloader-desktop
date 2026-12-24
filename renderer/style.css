@@ -244,3 +244,9 @@ th,td{text-align:left;vertical-align:middle}
 .dt-meta-sub{color:#64748b;font-weight:400}
 .dt-intro{font-size:12.5px;line-height:1.7;color:#334155;white-space:pre-wrap;word-break:break-word;max-height:260px;overflow:auto}
 .dt-hint{margin-top:8px;font-size:11.5px;color:#94a3b8}
+
+/* ---------- 浏览目录：返回按钮 ---------- */
+.browse-nav{display:flex;align-items:center;gap:10px;min-width:0;flex:1}
+.browse-nav .breadcrumb{flex:1;min-width:0}
+.btn-back{flex:none}
+.btn-back[disabled]{opacity:.45;cursor:not-allowed;box-shadow:none}

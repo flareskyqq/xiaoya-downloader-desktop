@@ -42,7 +42,10 @@
     <!-- ============ 浏览目录 ============ -->
     <section id="tab-browse" class="page active">
       <div class="page-head">
-        <div id="breadcrumb" class="breadcrumb"></div>
+        <div class="browse-nav">
+          <button id="btnBack" class="btn btn-refresh btn-back" disabled title="没有可返回的上一个目录"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5"/><path d="m11 6-6 6 6 6"/></svg><span>返回</span></button>
+          <div id="breadcrumb" class="breadcrumb"></div>
+        </div>
         <div class="head-actions">
           <button id="btnRefresh" class="btn btn-refresh"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3"/><path d="M19.5 4.5v4.2h-4.2"/></svg><span>刷新</span></button>
           <button id="btnDoubanAll" class="btn btn-refresh" title="依次查询当前目录下所有尚未查询的目录（每次间隔 10 秒）"><span id="btnDoubanAllText">豆瓣查询所有</span></button>
